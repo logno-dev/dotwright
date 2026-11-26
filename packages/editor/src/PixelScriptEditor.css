@@ -382,6 +382,19 @@
   overflow: auto;
 }
 
+/*
+ * Vim renders the leading ":" or "/" as panel text and the command itself in
+ * a native input. Static CSS avoids host styles and base-theme insertion order.
+ */
+.pixel-art-editor .cm-vim-panel input,
+.pixel-art-editor .cm-vim-panel input:focus,
+.cm-panels-bottom .cm-vim-panel.cm-panel input[type="text"] {
+  color: #dcd7ba !important;
+  caret-color: #dcd7ba !important;
+  -webkit-text-fill-color: #dcd7ba !important;
+  opacity: 1 !important;
+}
+
 .pixel-art-preview-stage {
   position: relative;
   display: grid;
