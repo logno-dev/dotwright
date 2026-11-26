@@ -83,6 +83,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     props.source ? stripPixelArtCanvasCommand(props.source) : STARTER_SOURCE,
   );
   const [showReference, setShowReference] = createSignal(false);
+  const [showValidationDetails, setShowValidationDetails] = createSignal(false);
   const [vimEnabled, setVimEnabled] = createSignal(false);
   const [previewCoordinate, setPreviewCoordinate] = createSignal<{ x: number; y: number } | null>(null);
   const [moveMode, setMoveMode] = createSignal(false);
@@ -104,7 +105,10 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
   const [previewDisplayScale, setPreviewDisplayScale] = createSignal(1);
   const [previewPan, setPreviewPan] = createSignal({ x: 0, y: 0 });
   const [previewPanMode, setPreviewPanMode] = createSignal(false);
+  const [spacePanActive, setSpacePanActive] = createSignal(false);
   let preview!: HTMLCanvasElement;
+  let previewOverlay!: HTMLCanvasElement;
+  let previewStack!: HTMLDivElement;
   let previewStage!: HTMLDivElement;
   let codeEditorHost!: HTMLDivElement;
   let codeEditor: EditorView | undefined;
@@ -138,6 +142,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     startAngle: number;
     baselineLine: string;
   } | null = null;
+  const previewPanning = () => previewPanMode() || spacePanActive();
   let toggleEditorComments = () => undefined;
   let forceEditorLint = () => undefined;
   const previewVariables = () => props.variables || {};
@@ -211,8 +216,22 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
         };
       });
     }
-    if (command.type === "circle") return [{ x: command.x, y: command.y }];
-    if (command.type === "ellipse") return [{ x: command.x, y: command.y }];
+    if (command.type === "circle") {
+      return [{ x: command.x + command.radius, y: command.y }];
+    }
+    if (command.type === "ellipse") {
+      const radians = command.rotation * Math.PI / 180;
+      return [
+        {
+          x: command.x + command.radiusX * Math.cos(radians),
+          y: command.y + command.radiusX * Math.sin(radians),
+        },
+        {
+          x: command.x - command.radiusY * Math.sin(radians),
+          y: command.y + command.radiusY * Math.cos(radians),
+        },
+      ];
+    }
     if (command.type === "triangle") {
       return [
         { x: command.x1, y: command.y1 },
@@ -274,6 +293,9 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
   };
 
   const supportsEditablePoints = (command: PixelArtCommand) => [
+    "rect",
+    "circle",
+    "ellipse",
     "triangle",
     "line",
     "quadratic",
@@ -387,6 +409,47 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
   ): PixelArtCommand | null => {
     const x = Math.round(point.x);
     const y = Math.round(point.y);
+    if (command.type === "rect") {
+      if (pointIndex < 0 || pointIndex > 3) return null;
+      const opposite = commandPoints(command)[(pointIndex + 2) % 4];
+      const center = {
+        x: (x + opposite.x) / 2,
+        y: (y + opposite.y) / 2,
+      };
+      const radians = command.rotation * Math.PI / 180;
+      const deltaX = x - opposite.x;
+      const deltaY = y - opposite.y;
+      const width = Math.max(1, Math.round(Math.abs(
+        deltaX * Math.cos(radians) + deltaY * Math.sin(radians),
+      )));
+      const height = Math.max(1, Math.round(Math.abs(
+        -deltaX * Math.sin(radians) + deltaY * Math.cos(radians),
+      )));
+      return {
+        ...command,
+        x: Math.round(center.x - width / 2),
+        y: Math.round(center.y - height / 2),
+        width,
+        height,
+      };
+    }
+    if (command.type === "circle") {
+      return {
+        ...command,
+        radius: Math.max(1, Math.round(Math.hypot(x - command.x, y - command.y))),
+      };
+    }
+    if (command.type === "ellipse") {
+      if (pointIndex < 0 || pointIndex > 1) return null;
+      const radians = command.rotation * Math.PI / 180;
+      const deltaX = x - command.x;
+      const deltaY = y - command.y;
+      const localX = deltaX * Math.cos(radians) + deltaY * Math.sin(radians);
+      const localY = -deltaX * Math.sin(radians) + deltaY * Math.cos(radians);
+      return pointIndex === 0
+        ? { ...command, radiusX: Math.max(1, Math.round(Math.abs(localX))) }
+        : { ...command, radiusY: Math.max(1, Math.round(Math.abs(localY))) };
+    }
     if (command.type === "triangle") {
       if (pointIndex === 0) return { ...command, x1: x, y1: y };
       if (pointIndex === 1) return { ...command, x2: x, y2: y };
@@ -446,12 +509,44 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
   const drawVisualOverlay = (context: CanvasRenderingContext2D) => {
     const selection = selectedVisualObject();
     let markerCommand: PixelArtCommand | null = null;
+    const displayScale = Math.max(0.05, previewDisplayScale());
+    const screenUnit = 1 / displayScale;
+    const drawHandle = (
+      point: CanvasPoint,
+      color: string,
+      selected = false,
+    ) => {
+      const outerSize = (selected ? 9 : 7) * screenUnit;
+      const innerSize = (selected ? 7 : 5) * screenUnit;
+      const centerSize = screenUnit;
+      context.fillStyle = "#0d0d12";
+      context.fillRect(
+        point.x - outerSize / 2,
+        point.y - outerSize / 2,
+        outerSize,
+        outerSize,
+      );
+      context.fillStyle = color;
+      context.fillRect(
+        point.x - innerSize / 2,
+        point.y - innerSize / 2,
+        innerSize,
+        innerSize,
+      );
+      context.fillStyle = "#ffffff";
+      context.fillRect(
+        point.x - centerSize / 2,
+        point.y - centerSize / 2,
+        centerSize,
+        centerSize,
+      );
+    };
     context.save();
     context.globalAlpha = 1;
-    context.lineWidth = 1;
+    context.lineWidth = screenUnit;
     context.strokeStyle = "#e6c384";
     context.fillStyle = "#7fb4ca";
-    context.setLineDash([2, 2]);
+    context.setLineDash([2 * screenUnit, 2 * screenUnit]);
 
     if (
       selection
@@ -465,10 +560,11 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
       context.beginPath();
       if (command.type === "rect") {
         const center = commandCenter(command)!;
+        context.save();
         context.translate(center.x, center.y);
         context.rotate(command.rotation * Math.PI / 180);
         context.rect(-command.width / 2, -command.height / 2, command.width, command.height);
-        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.restore();
       } else if (command.type === "circle") {
         context.arc(command.x, command.y, command.radius, 0, Math.PI * 2);
       } else if (command.type === "ellipse") {
@@ -521,15 +617,13 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
       }
       context.stroke();
       context.setLineDash([]);
-      if (visualTool() !== "edit" || supportsEditablePoints(command)) {
-        markerCommand = command;
-      }
+      markerCommand = command;
     }
 
     const points = visualPoints();
     const livePoint = previewCoordinate();
     if (points.length > 0) {
-      context.setLineDash([2, 2]);
+      context.setLineDash([2 * screenUnit, 2 * screenUnit]);
       context.strokeStyle = "#7fb4ca";
       context.beginPath();
       if (visualTool() === "circle" && points.length === 2) {
@@ -555,9 +649,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
       }
       context.stroke();
       context.setLineDash([]);
-      for (const point of points) {
-        context.fillRect(point.x - 1, point.y - 1, 3, 3);
-      }
+      for (const point of points) drawHandle(point, "#7fb4ca");
     }
 
     const activePathNodes = [
@@ -569,8 +661,8 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
       && activePathNodes.length > 0
     ) {
       context.strokeStyle = "#33d6ff";
-      context.lineWidth = 1;
-      context.setLineDash([2, 2]);
+      context.lineWidth = screenUnit;
+      context.setLineDash([2 * screenUnit, 2 * screenUnit]);
       context.beginPath();
       context.moveTo(activePathNodes[0].point.x, activePathNodes[0].point.y);
       for (let index = 1; index < activePathNodes.length; index += 1) {
@@ -618,14 +710,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
           ...(node.outgoing ? [{ point: node.outgoing, color: "#33d6ff" }] : []),
         ];
         for (const handle of handles) {
-          const x = Math.round(handle.point.x);
-          const y = Math.round(handle.point.y);
-          context.fillStyle = "#0d0d12";
-          context.fillRect(x - 3, y - 3, 7, 7);
-          context.fillStyle = handle.color;
-          context.fillRect(x - 2, y - 2, 5, 5);
-          context.fillStyle = "#ffffff";
-          context.fillRect(x, y, 1, 1);
+          drawHandle(handle.point, handle.color);
         }
       }
     }
@@ -636,22 +721,38 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
       const markerPoints = commandPoints(markerCommand);
       const roles = commandPointRoles(markerCommand);
       markerPoints.forEach((point, index) => {
-        const x = Math.round(point.x);
-        const y = Math.round(point.y);
         const selectedPoint = visualTool() === "edit" && selectedEditPointIndex() === index;
-        context.fillStyle = "#0d0d12";
-        context.fillRect(x - (selectedPoint ? 4 : 3), y - (selectedPoint ? 4 : 3), selectedPoint ? 9 : 7, selectedPoint ? 9 : 7);
-        context.fillStyle = selectedPoint
-          ? "#e6c384"
-          : roles[index] === "control"
-            ? "#33d6ff"
-            : "#ff5d8f";
-        context.fillRect(x - (selectedPoint ? 3 : 2), y - (selectedPoint ? 3 : 2), selectedPoint ? 7 : 5, selectedPoint ? 7 : 5);
-        context.fillStyle = "#ffffff";
-        context.fillRect(x, y, 1, 1);
+        drawHandle(
+          point,
+          selectedPoint
+            ? "#e6c384"
+            : roles[index] === "control"
+              ? "#33d6ff"
+              : "#ff5d8f",
+          selectedPoint,
+        );
       });
     }
     context.restore();
+  };
+
+  const renderVisualOverlay = () => {
+    if (!previewOverlay) return;
+    const context = previewOverlay.getContext("2d");
+    if (!context) return;
+    const displayScale = Math.max(0.05, previewDisplayScale());
+    const pixelRatio = Math.max(1, window.devicePixelRatio || 1);
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, previewOverlay.width, previewOverlay.height);
+    context.setTransform(
+      displayScale * pixelRatio,
+      0,
+      0,
+      displayScale * pixelRatio,
+      0,
+      0,
+    );
+    drawVisualOverlay(context);
   };
 
   const renderPreview = () => {
@@ -671,12 +772,11 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
       previewVariables(),
       { allowPartial: true },
     );
-    drawVisualOverlay(context);
     fitPreview();
   };
 
   const fitPreview = () => {
-    if (!preview || !previewStage) return;
+    if (!preview || !previewOverlay || !previewStack || !previewStage) return;
     const artWidth = Math.max(1, parsed().width);
     const artHeight = Math.max(1, parsed().height);
     const availableWidth = Math.max(1, previewStage.clientWidth - 32);
@@ -686,10 +786,18 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
       availableHeight / artHeight,
     ));
     const displayScale = availableScale * previewZoom();
+    const displayWidth = Math.max(1, Math.floor(artWidth * displayScale));
+    const displayHeight = Math.max(1, Math.floor(artHeight * displayScale));
+    const pixelRatio = Math.max(1, window.devicePixelRatio || 1);
     setPreviewDisplayScale(displayScale);
-    preview.style.width = `${Math.max(1, Math.floor(artWidth * displayScale))}px`;
-    preview.style.height = `${Math.max(1, Math.floor(artHeight * displayScale))}px`;
-    preview.style.transform = `translate(${previewPan().x}px, ${previewPan().y}px)`;
+    previewStack.style.width = `${displayWidth}px`;
+    previewStack.style.height = `${displayHeight}px`;
+    previewStack.style.transform = `translate(calc(-50% + ${previewPan().x}px), calc(-50% + ${previewPan().y}px))`;
+    const overlayWidth = Math.max(1, Math.round(displayWidth * pixelRatio));
+    const overlayHeight = Math.max(1, Math.round(displayHeight * pixelRatio));
+    if (previewOverlay.width !== overlayWidth) previewOverlay.width = overlayWidth;
+    if (previewOverlay.height !== overlayHeight) previewOverlay.height = overlayHeight;
+    renderVisualOverlay();
   };
 
   const resetPreviewFit = () => {
@@ -701,7 +809,11 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     setPreviewZoom((current) => Math.max(0.25, Math.min(8, current * factor)));
   };
 
-  const canvasPoint = (event: PointerEvent, canvas: HTMLCanvasElement): CanvasPoint | null => {
+  const canvasPoint = (
+    event: PointerEvent,
+    canvas: HTMLCanvasElement,
+    snapToPixel = true,
+  ): CanvasPoint | null => {
     const bounds = canvas.getBoundingClientRect();
     const contentX = event.clientX - bounds.left - canvas.clientLeft;
     const contentY = event.clientY - bounds.top - canvas.clientTop;
@@ -713,10 +825,11 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     ) {
       return null;
     }
-    return {
-      x: Math.min(canvas.width - 1, Math.floor(contentX / canvas.clientWidth * canvas.width)),
-      y: Math.min(canvas.height - 1, Math.floor(contentY / canvas.clientHeight * canvas.height)),
-    };
+    const x = Math.min(canvas.width - 1, contentX / canvas.clientWidth * canvas.width);
+    const y = Math.min(canvas.height - 1, contentY / canvas.clientHeight * canvas.height);
+    return snapToPixel
+      ? { x: Math.floor(x), y: Math.floor(y) }
+      : { x, y };
   };
 
   const updatePreviewCoordinate = (event: PointerEvent & { currentTarget: HTMLCanvasElement }) => {
@@ -1004,7 +1117,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     event: PointerEvent & { currentTarget: HTMLCanvasElement },
   ) => {
     event.currentTarget.focus({ preventScroll: true });
-    if (previewPanMode()) {
+    if (previewPanning()) {
       previewPanDragState = {
         startClientX: event.clientX,
         startClientY: event.clientY,
@@ -1014,7 +1127,11 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
       event.currentTarget.setPointerCapture(event.pointerId);
       return;
     }
-    const point = canvasPoint(event, event.currentTarget);
+    const point = canvasPoint(
+      event,
+      event.currentTarget,
+      visualTool() !== "edit",
+    );
     if (!point) return;
     if (moveMode()) {
       moveDragState = {
@@ -1034,7 +1151,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
       const handles = supportsEditablePoints(selection.command)
         ? commandPoints(selection.command)
         : [];
-      const threshold = Math.max(1.5, 7 / Math.max(0.1, previewDisplayScale()));
+      const threshold = 6 / Math.max(0.05, previewDisplayScale());
       let nearestIndex = -1;
       let nearestDistance = Number.POSITIVE_INFINITY;
       handles.forEach((handle, index) => {
@@ -1048,7 +1165,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
         setSelectedEditPointIndex(null);
         setVisualToolMessage(
           handles.length > 0
-            ? "Drag one of the highlighted control points."
+            ? "Drag one of the highlighted edit handles."
             : "Edit this object's numeric properties in the toolbar.",
         );
         return;
@@ -1121,7 +1238,11 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
       return;
     }
     updatePreviewCoordinate(event);
-    const point = canvasPoint(event, event.currentTarget);
+    const point = canvasPoint(
+      event,
+      event.currentTarget,
+      !editHandleDrag,
+    );
     if (point && pendingPathNode && pathNodePointerId === event.pointerId) {
       const deltaX = point.x - pendingPathNode.point.x;
       const deltaY = point.y - pendingPathNode.point.y;
@@ -1368,6 +1489,22 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
   };
 
   const handleMoveModeKeyDown = (event: KeyboardEvent) => {
+    const target = event.target;
+    const typingTarget = target instanceof HTMLElement && (
+      target.isContentEditable
+      || Boolean(target.closest("input, textarea, select, button, .cm-editor"))
+    );
+    if (
+      event.code === "Space"
+      && !event.altKey
+      && !event.ctrlKey
+      && !event.metaKey
+      && !typingTarget
+    ) {
+      event.preventDefault();
+      setSpacePanActive(true);
+      return;
+    }
     if (!moveMode()) {
       const pathKeyboardActive = ["path", "strokePath"].includes(visualTool())
         && pathNodes().length > 0
@@ -1431,9 +1568,15 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     event.stopPropagation();
     shiftSelection(delta[0], delta[1]);
   };
+  const handlePanShortcutKeyUp = (event: KeyboardEvent) => {
+    if (event.code === "Space") setSpacePanActive(false);
+  };
+  const clearPanShortcut = () => setSpacePanActive(false);
 
   onMount(async () => {
     window.addEventListener("keydown", handleMoveModeKeyDown, true);
+    window.addEventListener("keyup", handlePanShortcutKeyUp, true);
+    window.addEventListener("blur", clearPanShortcut);
     setVimEnabled(localStorage.getItem("dotwright-pixelscript-vim") === "true");
     renderPreview();
     previewObserver = new ResizeObserver(fitPreview);
@@ -1719,6 +1862,8 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     editorDisposed = true;
     if (selectionHighlightTimer) clearTimeout(selectionHighlightTimer);
     window.removeEventListener("keydown", handleMoveModeKeyDown, true);
+    window.removeEventListener("keyup", handlePanShortcutKeyUp, true);
+    window.removeEventListener("blur", clearPanShortcut);
     previewObserver?.disconnect();
     codeEditor?.destroy();
   });
@@ -1739,6 +1884,11 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     previewZoom();
     previewPan();
     fitPreview();
+  });
+  createEffect(() => {
+    if (parsed().errors.length === 0 && showValidationDetails()) {
+      setShowValidationDetails(false);
+    }
   });
   createEffect(() => {
     if (visualTool() !== "edit") return;
@@ -1848,7 +1998,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
       const selection = selectedVisualObject();
       if (!selection) return "Place the code cursor on a drawable object to edit it.";
       return supportsEditablePoints(selection.command)
-        ? "Edit properties above or drag a highlighted control point."
+        ? "Edit properties above or drag a highlighted edit handle."
         : "Edit this object's properties in the fields above.";
     }
     if (visualTool() === "rotate") return "Place the code cursor on an object, then drag around its center.";
@@ -1930,9 +2080,9 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
                 </button>
                 <button
                   type="button"
-                  classList={{ active: previewPanMode() }}
+                  classList={{ active: previewPanning() }}
                   aria-pressed={previewPanMode()}
-                  title="Pan the preview without changing artwork"
+                  title="Pan the preview without changing artwork (or hold Space and drag)"
                   onClick={togglePreviewPanMode}
                 >
                   <Hand size={13} />
@@ -1958,40 +2108,65 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
             </div>
             <div class="pixel-art-visual-toolbar">
               <div class="pixel-art-tool-buttons" role="toolbar" aria-label="Preview drawing tools">
-                <button
-                  type="button"
-                  classList={{ active: moveMode() }}
-                  aria-pressed={moveMode()}
-                  title="Move the cursor row or highlighted rows by dragging or using arrow keys"
-                  onPointerDown={() => {
-                    if (!codeEditor || moveMode()) return;
-                    pendingMoveSelection = codeEditor.state.selection.ranges.map(({ from, to }) => ({
-                      from,
-                      to,
-                    }));
-                  }}
-                  onClick={() => {
-                    if (moveMode()) {
-                      finishMoveMode();
-                    } else {
-                      chooseVisualTool("select");
-                      beginMoveMode();
-                    }
-                  }}
-                >
-                  <Move size={14} />
-                  Move
-                </button>
-                <button
-                  type="button"
-                  classList={{ active: visualTool() === "edit" }}
-                  aria-pressed={visualTool() === "edit"}
-                  title="Edit properties and control points for the object on the active code row"
-                  onClick={() => toggleVisualTool("edit")}
-                >
-                  <Pencil size={14} />
-                  Edit
-                </button>
+                <div class="pixel-art-tool-row pixel-art-transform-tools">
+                  <button
+                    type="button"
+                    classList={{ active: moveMode() }}
+                    aria-pressed={moveMode()}
+                    title="Move the cursor row or highlighted rows by dragging or using arrow keys"
+                    onPointerDown={() => {
+                      if (!codeEditor || moveMode()) return;
+                      pendingMoveSelection = codeEditor.state.selection.ranges.map(({ from, to }) => ({
+                        from,
+                        to,
+                      }));
+                    }}
+                    onClick={() => {
+                      if (moveMode()) {
+                        finishMoveMode();
+                      } else {
+                        chooseVisualTool("select");
+                        beginMoveMode();
+                      }
+                    }}
+                  >
+                    <Move size={14} />
+                    Move
+                  </button>
+                  <button
+                    type="button"
+                    classList={{ active: visualTool() === "edit" }}
+                    aria-pressed={visualTool() === "edit"}
+                    title="Edit properties and control points for the object on the active code row"
+                    onClick={() => toggleVisualTool("edit")}
+                  >
+                    <Pencil size={14} />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    classList={{ active: visualTool() === "rotate" }}
+                    aria-pressed={visualTool() === "rotate"}
+                    title="Rotate object on active code line"
+                    onClick={() => toggleVisualTool("rotate")}
+                  >
+                    <RotateCw size={14} />
+                    Rotate
+                  </button>
+                </div>
+                <div class="pixel-art-tool-row pixel-art-shape-tools">
+                  <button
+                    type="button"
+                    class="pixel-art-cut-toggle"
+                    classList={{ active: visualCutMode() }}
+                    aria-pressed={visualCutMode()}
+                    title="Toggle cut mode, then choose a shape to subtract it from the preceding object"
+                    onClick={() => setVisualCutMode((enabled) => !enabled)}
+                  >
+                    <Scissors size={14} />
+                    Cut mode
+                  </button>
+                  <span class="pixel-art-tool-divider" aria-hidden="true" />
                 <button
                   type="button"
                   classList={{ active: visualTool() === "rect" }}
@@ -2082,26 +2257,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
                   <Spline size={14} />
                   Stroke path
                 </button>
-                <button
-                  type="button"
-                  classList={{ active: visualTool() === "rotate" }}
-                  aria-pressed={visualTool() === "rotate"}
-                  title="Rotate object on active code line"
-                  onClick={() => toggleVisualTool("rotate")}
-                >
-                  <RotateCw size={14} />
-                  Rotate
-                </button>
-                <button
-                  type="button"
-                  classList={{ active: visualCutMode() }}
-                  aria-pressed={visualCutMode()}
-                  title="Create the next shape as a cut from the preceding object"
-                  onClick={() => setVisualCutMode((enabled) => !enabled)}
-                >
-                  <Scissors size={14} />
-                  Cut
-                </button>
+                </div>
               </div>
               <div class="pixel-art-tool-settings">
                 <label>
@@ -2254,55 +2410,95 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
                   <span>Arrow keys move {moveSelectionCount()} active row{moveSelectionCount() === 1 ? "" : "s"} one pixel. Escape cancels.</span>
                 </div>
               </Show>
-              <canvas
-                ref={preview}
-                width="32"
-                height="32"
-                tabIndex={0}
-                aria-label="Interactive pixel artwork preview"
-                classList={{
-                  "drawing-active": visualTool() !== "select",
-                  rotating: visualTool() === "rotate",
-                  moving: moveMode(),
-                  panning: previewPanMode(),
-                }}
-                onPointerDown={handlePreviewPointerDown}
-                onPointerMove={handlePreviewPointerMove}
-                onPointerUp={handlePreviewPointerUp}
-                onPointerCancel={(event) => {
-                  previewPanDragState = null;
-                  moveDragState = null;
-                  editHandleDrag = null;
-                  pendingPathNode = null;
-                  pathNodePointerId = null;
-                  rotationState = null;
-                  setDragStart(null);
-                  setVisualPoints([]);
-                  if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                    event.currentTarget.releasePointerCapture(event.pointerId);
-                  }
-                }}
-                onPointerLeave={() => {
-                  if (!dragStart() && !rotationState) setPreviewCoordinate(null);
-                }}
-              />
+              <div class="pixel-art-preview-canvas-stack" ref={previewStack}>
+                <canvas
+                  ref={preview}
+                  width="32"
+                  height="32"
+                  tabIndex={0}
+                  aria-label="Interactive pixel artwork preview"
+                  classList={{
+                    "drawing-active": visualTool() !== "select",
+                    rotating: visualTool() === "rotate",
+                    moving: moveMode(),
+                    panning: previewPanning(),
+                  }}
+                  onPointerDown={handlePreviewPointerDown}
+                  onPointerMove={handlePreviewPointerMove}
+                  onPointerUp={handlePreviewPointerUp}
+                  onPointerCancel={(event) => {
+                    previewPanDragState = null;
+                    moveDragState = null;
+                    editHandleDrag = null;
+                    pendingPathNode = null;
+                    pathNodePointerId = null;
+                    rotationState = null;
+                    setDragStart(null);
+                    setVisualPoints([]);
+                    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                      event.currentTarget.releasePointerCapture(event.pointerId);
+                    }
+                  }}
+                  onPointerLeave={() => {
+                    if (!dragStart() && !rotationState) setPreviewCoordinate(null);
+                  }}
+                />
+                <canvas
+                  ref={previewOverlay}
+                  class="pixel-art-preview-overlay"
+                  aria-hidden="true"
+                />
+              </div>
               <div class="pixel-art-preview-coordinate" aria-live="polite">
                 <Show when={previewCoordinate()} fallback="x — · y —">
                   {(coordinate) => <>x {coordinate().x} · y {coordinate().y}</>}
                 </Show>
               </div>
             </div>
-            <div class="pixel-art-validation">
+            <div
+              class="pixel-art-validation"
+              classList={{ expanded: showValidationDetails() }}
+              role="status"
+              aria-live="polite"
+            >
               <Show
                 when={parsed().errors.length === 0}
                 fallback={
-                  <div class="pixel-art-errors">
-                    <strong>Invalid lines are omitted from the preview.</strong>
-                    <ForErrors errors={parsed().errors} />
+                  <div class="pixel-art-validation-summary invalid">
+                    <span class="pixel-art-validation-indicator" aria-hidden="true">!</span>
+                    <span class="pixel-art-validation-message">
+                      <strong>{parsed().errors.length} validation error{parsed().errors.length === 1 ? "" : "s"}</strong>
+                      <span>{parsed().errors[0]}</span>
+                    </span>
+                    <button
+                      type="button"
+                      aria-expanded={showValidationDetails()}
+                      onClick={() => setShowValidationDetails((expanded) => !expanded)}
+                    >
+                      {showValidationDetails() ? "Collapse" : "Expand"}
+                    </button>
                   </div>
                 }
               >
-                <span class="pixel-art-valid"><Check size={13} /> Valid PixelScript · {parsed().commands.length} commands</span>
+                <div class="pixel-art-validation-summary">
+                  <span class="pixel-art-valid"><Check size={13} /> Valid PixelScript · {parsed().commands.length} commands</span>
+                </div>
+              </Show>
+              <Show when={showValidationDetails() && parsed().errors.length > 0}>
+                <div
+                  class="pixel-art-validation-drawer"
+                  role="region"
+                  aria-label="PixelScript validation output"
+                >
+                  <div class="pixel-art-validation-details">
+                    <p>Invalid lines are omitted from the preview.</p>
+                    <ol>
+                      <For each={parsed().errors}>
+                        {(error) => <li>{error}</li>}
+                      </For>
+                    </ol>
+                  </div>
+                </div>
               </Show>
             </div>
           </section>
@@ -2663,13 +2859,5 @@ function ReferenceCommand(props: {
         <code>{props.example}</code>
       </div>
     </article>
-  );
-}
-
-function ForErrors(props: { errors: string[] }) {
-  return (
-    <>
-      {props.errors.slice(0, 5).map((error) => <div>{error}</div>)}
-    </>
   );
 }

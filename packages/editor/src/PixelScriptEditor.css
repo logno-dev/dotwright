@@ -269,13 +269,29 @@
   background: var(--bg-primary);
 }
 
-.pixel-art-tool-buttons,
 .pixel-art-tool-settings,
 .pixel-art-tool-instruction {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0.35rem;
+}
+
+.pixel-art-tool-buttons {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.pixel-art-tool-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.pixel-art-shape-tools {
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--bg-tertiary);
 }
 
 .pixel-art-tool-buttons button,
@@ -298,6 +314,27 @@
   border-color: var(--accent-blue);
   background: color-mix(in srgb, var(--bg-secondary) 72%, var(--accent-blue));
   color: var(--text-primary);
+}
+
+.pixel-art-tool-buttons .pixel-art-cut-toggle {
+  border-color: var(--bg-highlight);
+  background: color-mix(in srgb, var(--bg-secondary) 82%, var(--text-muted));
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.pixel-art-tool-buttons .pixel-art-cut-toggle.active {
+  border-color: var(--accent-red);
+  background: color-mix(in srgb, var(--bg-secondary) 52%, var(--accent-red));
+  color: #ffd7df;
+  box-shadow: inset 3px 0 0 var(--accent-red);
+}
+
+.pixel-art-tool-divider {
+  width: 1px;
+  height: 22px;
+  margin: 0 0.15rem;
+  background: var(--bg-highlight);
 }
 
 .pixel-art-tool-settings {
@@ -435,17 +472,30 @@
   color: var(--accent-blue);
 }
 
-.pixel-art-preview-stage canvas {
+.pixel-art-preview-canvas-stack {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  flex: none;
+}
+
+.pixel-art-preview-canvas-stack canvas {
+  position: absolute;
+  inset: 0;
   display: block;
-  width: auto;
-  height: auto;
-  max-width: none;
-  max-height: none;
+  width: 100%;
+  height: 100%;
   border: 1px solid var(--bg-highlight);
   background: rgba(13, 13, 18, 0.55);
   cursor: crosshair;
   image-rendering: pixelated;
   touch-action: none;
+}
+
+.pixel-art-preview-canvas-stack .pixel-art-preview-overlay {
+  border: 0;
+  background: transparent;
+  pointer-events: none;
 }
 
 .pixel-art-preview-stage canvas.drawing-active {
@@ -488,18 +538,72 @@
 }
 
 .pixel-art-validation {
+  position: relative;
+  height: 40px;
   min-height: 40px;
-  padding: 0.55rem 0.75rem;
+  padding: 0 0.75rem;
+  overflow: hidden;
   border-top: 1px solid var(--bg-tertiary);
   background: var(--bg-primary);
   font-size: 0.68rem;
 }
 
-.pixel-art-errors strong {
-  display: block;
-  margin-bottom: 0.3rem;
+.pixel-art-validation.expanded {
+  z-index: 4;
+  overflow: visible;
+}
+
+.pixel-art-validation-summary {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+
+.pixel-art-validation-summary.invalid {
+  color: var(--danger, #e46876);
+}
+
+.pixel-art-validation-indicator {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  place-items: center;
+  border: 1px solid currentColor;
+  font-weight: 800;
+}
+
+.pixel-art-validation-message {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 0.45rem;
+  overflow: hidden;
+}
+
+.pixel-art-validation-message strong {
+  flex: none;
   color: #e6c384;
-  font-size: 0.62rem;
+}
+
+.pixel-art-validation-message span {
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+}
+
+.pixel-art-validation-summary button {
+  flex: none;
+  padding: 0.22rem 0.45rem;
+  border: 1px solid var(--bg-highlight);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 0.64rem;
+  cursor: pointer;
 }
 
 .pixel-art-valid {
@@ -509,11 +613,60 @@
   color: var(--success, #98bb6c);
 }
 
-.pixel-art-errors,
 .gm-editor-error {
   padding: 0.6rem 1rem;
   color: var(--danger);
   line-height: 1.5;
+}
+
+.pixel-art-validation-drawer {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  display: flex;
+  max-height: min(340px, 55vh);
+  flex-direction: column;
+  border: 1px solid var(--bg-highlight);
+  border-bottom-color: var(--bg-tertiary);
+  background: var(--bg-secondary);
+  box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.45);
+  animation: pixel-art-validation-drawer-in 140ms ease-out;
+}
+
+.pixel-art-validation-details {
+  min-height: 0;
+  padding: 0.9rem 1rem 1rem;
+  overflow: auto;
+  color: var(--text-secondary);
+  font: 0.72rem/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.pixel-art-validation-details p {
+  margin: 0 0 0.75rem;
+  color: #e6c384;
+}
+
+.pixel-art-validation-details ol {
+  margin: 0;
+  padding-left: 1.5rem;
+}
+
+.pixel-art-validation-details li {
+  padding: 0.35rem 0.25rem;
+  color: var(--danger, #e46876);
+  overflow-wrap: anywhere;
+}
+
+.pixel-art-validation-details li + li {
+  border-top: 1px solid var(--bg-tertiary);
+}
+
+@keyframes pixel-art-validation-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
 }
 
 .pixel-art-help {
