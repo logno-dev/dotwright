@@ -199,6 +199,38 @@ export const shiftPixelArtSource = (source: string, offsetX: number, offsetY: nu
   }).join("\n");
 };
 
+export const PIXEL_ART_RUNTIME_DEFAULTS: PixelArtVariables = {
+  primary: "#7e9cd8",
+  secondary: "#e6c384",
+  skin: "#c8875d",
+  hair: "#352d28",
+  tunic: "#7e9cd8",
+  metalBase: "#aeb4ba",
+  metalHighlight: "#e1e5e8",
+  metalShadow: "#626a72",
+  metal: "#aeb4ba",
+  metalDark: "#626a72",
+  dark: "#626a72",
+  leatherBase: "#8a6642",
+  leatherHighlight: "#ad875f",
+  leatherShadow: "#563d28",
+  leather: "#8a6642",
+  clothBase: "#7c766d",
+  clothHighlight: "#99958e",
+  clothShadow: "#656058",
+  cloth: "#7c766d",
+  woodBase: "#76533b",
+  woodHighlight: "#9b7253",
+  woodShadow: "#493225",
+  wood: "#76533b",
+  gem: "#98bb6c",
+  quality: "#7e9cd8",
+  accent: "#7e9cd8",
+  trim: "#e6c384",
+  glow: "#957fb8",
+  upgradeLevel: 5,
+};
+
 export const parseStoredPixelArtVariables = (value: unknown): PixelArtVariables => {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return value as PixelArtVariables;
@@ -233,6 +265,178 @@ export const findPixelArtAsset = (
     }
   }
   return catalog.get(fallbackKey);
+};
+
+const EQUIPMENT_RARITY_COLORS = {
+  common: { quality: 0xb8b4a7, accent: 0x8a8980, gem: 0x7e7a72 },
+  uncommon: { quality: 0x98bb6c, accent: 0x6a8f55, gem: 0x98bb6c },
+  rare: { quality: 0x7e9cd8, accent: 0x6588c4, gem: 0x7e9cd8 },
+  epic: { quality: 0x957fb8, accent: 0x8064a2, gem: 0x957fb8 },
+  legendary: { quality: 0xffa066, accent: 0xd27e48, gem: 0xe6c384 },
+} as const;
+
+const shiftColor = (color: number, amount: number) => {
+  const channel = (shift: number) => Math.max(0, Math.min(255, shift));
+  const red = (color >> 16) & 0xff;
+  const green = (color >> 8) & 0xff;
+  const blue = color & 0xff;
+  const adjust = (value: number) => amount >= 0
+    ? channel(Math.round(value + (255 - value) * amount))
+    : channel(Math.round(value * (1 + amount)));
+  return (adjust(red) << 16) | (adjust(green) << 8) | adjust(blue);
+};
+
+const mixColor = (from: number, to: number, amount: number) => {
+  const ratio = Math.max(0, Math.min(1, amount));
+  const channel = (shift: number) => Math.round(
+    ((from >> shift) & 0xff) * (1 - ratio) + ((to >> shift) & 0xff) * ratio,
+  );
+  return (channel(16) << 16) | (channel(8) << 8) | channel(0);
+};
+
+const saturateColor = (color: number, amount: number) => {
+  const red = (color >> 16) & 0xff;
+  const green = (color >> 8) & 0xff;
+  const blue = color & 0xff;
+  const gray = red * 0.299 + green * 0.587 + blue * 0.114;
+  const channel = (value: number) => Math.max(
+    0,
+    Math.min(255, Math.round(gray + (value - gray) * amount)),
+  );
+  return (channel(red) << 16) | (channel(green) << 8) | channel(blue);
+};
+
+export const equipmentPixelArtVariables = (
+  rarity: keyof typeof EQUIPMENT_RARITY_COLORS | string | null | undefined,
+  enhancementLevel: number,
+  seed = 0,
+  requiredLevel = 1,
+): PixelArtVariables => {
+  const rarityKey = rarity && rarity in EQUIPMENT_RARITY_COLORS
+    ? rarity as keyof typeof EQUIPMENT_RARITY_COLORS
+    : "common";
+  const rarityPalette = EQUIPMENT_RARITY_COLORS[rarityKey];
+  const rarityRanks: Record<keyof typeof EQUIPMENT_RARITY_COLORS, number> = {
+    common: 0,
+    uncommon: 1,
+    rare: 2,
+    epic: 3,
+    legendary: 4,
+  };
+  const rarityProgress = rarityRanks[rarityKey] / 4;
+  const levelProgress = Math.max(0, Math.min(1, (requiredLevel - 1) / 69));
+  const enhancementProgress = Math.max(0, Math.min(1, enhancementLevel / 10));
+  const qualityProgress = Math.max(
+    0,
+    Math.min(1, rarityProgress * 0.48 + levelProgress * 0.32 + enhancementProgress * 0.2),
+  );
+  const contrastProgress = qualityProgress * qualityProgress * (3 - 2 * qualityProgress);
+  const materialPalettes = [
+    // A: iron through steel to polished silver.
+    [0x777d82, 0x8e959b, 0xa5adb4, 0xbcc4cb, 0xd3d9de, 0xebeff2],
+    // B: aged bronze through brass to bright gold.
+    [0x7d593b, 0x986a3d, 0xaf7e40, 0xc79847, 0xdbb057, 0xedcf76],
+    // C: blue steel through indigo to arcane purple.
+    [0x4f6688, 0x5874a0, 0x637bb4, 0x716fc1, 0x866fc9, 0xa079d1],
+  ];
+  const variantIndex = Math.abs(seed) % materialPalettes.length;
+  const materialPalette = materialPalettes[variantIndex];
+  const leatherPalettes = [
+    // A: natural dark brown through finished saddle leather.
+    [0x68482f, 0x755238, 0x825d40, 0x906a49, 0xa07855, 0xb08762],
+    // B: warm russet through orange-leaning amber leather.
+    [0x754123, 0x884a27, 0x9b552c, 0xaf6233, 0xc5723d, 0xda854b],
+    // C: dull gray leather deepening toward polished charcoal-black.
+    [0x666666, 0x5b5b5b, 0x505050, 0x444444, 0x373737, 0x292929],
+  ];
+  const leatherPalette = leatherPalettes[variantIndex];
+  const clothPalettes = [
+    // A: undyed wool and linen through fine ivory cloth.
+    [0x69665f, 0x77736a, 0x858075, 0x958e80, 0xa69d8c, 0xb9ad98],
+    // B: practical earth dyes through rich russet cloth.
+    [0x68473e, 0x795044, 0x8b5a49, 0x9e6650, 0xb27358, 0xc58262],
+    // C: saturated teal through cobalt and royal purple.
+    [0x315866, 0x356b7a, 0x3b7d8e, 0x496fa0, 0x625fae, 0x825fbb],
+  ];
+  const clothPalette = clothPalettes[variantIndex];
+  const woodPalettes = [
+    // A: walnut through increasingly fine oak.
+    [0x58402e, 0x684a32, 0x795638, 0x8b633f, 0x9f7248, 0xb48254],
+    // B: warm cedar through polished redwood and amber.
+    [0x61392b, 0x73412d, 0x874b31, 0x9b5736, 0xb1653b, 0xc77945],
+    // C: enchanted greenheart through vivid teal-blue wood.
+    [0x31534b, 0x38645a, 0x3d7568, 0x438779, 0x4c978b, 0x60a2aa],
+  ];
+  const woodPalette = woodPalettes[variantIndex];
+  const upgradeIndex = Math.min(
+    materialPalette.length - 1,
+    Math.max(0, Math.ceil(enhancementLevel / 2)),
+  );
+  const materialGrade = enhancementLevel > 0 ? upgradeIndex : 0;
+  const rawMetal = materialPalette[materialGrade];
+  const rawLeather = leatherPalette[materialGrade];
+  const rawCloth = clothPalette[materialGrade];
+  const rawWood = woodPalette[materialGrade];
+
+  // Quality raises material richness and base luminosity. It does not simply
+  // recolor every material with the rarity hue.
+  const metal = shiftColor(rawMetal, 0.02 + qualityProgress * 0.14);
+  const leather = saturateColor(
+    shiftColor(
+      rawLeather,
+      variantIndex === 2 ? -qualityProgress * 0.08 : qualityProgress * 0.09,
+    ),
+    0.9 + qualityProgress * 0.35,
+  );
+  const cloth = saturateColor(
+    shiftColor(rawCloth, qualityProgress * (variantIndex === 0 ? 0.08 : 0.06)),
+    (variantIndex === 0 ? 0.82 : 0.94) + qualityProgress * 0.35,
+  );
+  const wood = saturateColor(
+    shiftColor(rawWood, qualityProgress * 0.07),
+    (variantIndex === 0 ? 0.9 : 0.98) + qualityProgress * 0.32,
+  );
+
+  // Low-tier equipment has deliberately compressed values. Rarity, required
+  // level, and enhancement progressively open the range toward bright specular
+  // highlights and deep shadows while preserving each material family's hue.
+  const metalHighlight = shiftColor(metal, 0.08 + contrastProgress * 0.55);
+  const metalShadow = shiftColor(metal, -(0.1 + contrastProgress * 0.5));
+  const leatherHighlight = shiftColor(leather, 0.07 + contrastProgress * 0.48);
+  const leatherShadow = shiftColor(leather, -(0.1 + contrastProgress * 0.62));
+  const clothHighlight = shiftColor(cloth, 0.07 + contrastProgress * 0.43);
+  const clothShadow = shiftColor(cloth, -(0.1 + contrastProgress * 0.5));
+  const woodHighlight = shiftColor(wood, 0.06 + contrastProgress * 0.38);
+  const woodShadow = shiftColor(wood, -(0.1 + contrastProgress * 0.46));
+  const glow = enhancementLevel >= 3
+    ? mixColor(rarityPalette.quality, 0xffffff, enhancementProgress * 0.28)
+    : 0x54546d;
+  return {
+    quality: rarityPalette.quality,
+    metalBase: metal,
+    metalHighlight,
+    metalShadow,
+    metal,
+    metalDark: metalShadow,
+    dark: metalShadow,
+    accent: rarityPalette.accent,
+    trim: rarityPalette.accent,
+    gem: rarityPalette.gem,
+    glow,
+    leatherBase: leather,
+    leatherHighlight,
+    leatherShadow,
+    leather,
+    clothBase: cloth,
+    clothHighlight,
+    clothShadow,
+    cloth,
+    woodBase: wood,
+    woodHighlight,
+    woodShadow,
+    wood,
+    upgradeLevel: enhancementLevel,
+  };
 };
 
 type PixelArtPaint = number | { type: "gradient"; name: string };
@@ -1868,4 +2072,24 @@ export const renderPixelArtToCanvas = (
   context.clearRect(0, 0, context.canvas.width, context.canvas.height);
   if (parsed.errors.length > 0 && !options.allowPartial) return parsed;
   return renderParsedPixelArtToCanvas(context, parsed, parsed.commands);
+};
+
+let catalogPromise: Promise<Map<string, PixelArtAsset>> | null = null;
+
+export const fetchPixelArtCatalog = async (refresh = false) => {
+  if (!catalogPromise || refresh) {
+    catalogPromise = fetch("/api/pixel-art")
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Unable to load pixel artwork");
+        const result = await response.json();
+        return new Map<string, PixelArtAsset>(
+          (result.items || []).map((asset: PixelArtAsset) => [asset.key, asset]),
+        );
+      })
+      .catch((error) => {
+        catalogPromise = null;
+        throw error;
+      });
+  }
+  return catalogPromise;
 };

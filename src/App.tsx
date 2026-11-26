@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
 import { Copy, FilePlus2, Pencil, Trash2 } from "lucide-solid";
 import PixelArtEditor from "./components/PixelArtEditor";
-import { pixelArtSourceWithCanvas, renderPixelArtToCanvas } from "./lib/pixelArt";
+import { pixelArtSourceWithCanvas, renderPixelArtToCanvas } from "dotwright-pixelscript";
 import type { DotwrightFile } from "./types";
 
 const STORAGE_KEY = "dotwright.files.v1";

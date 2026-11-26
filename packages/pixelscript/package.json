@@ -1,0 +1,35 @@
+{
+  "name": "dotwright-pixelscript",
+  "version": "0.1.0",
+  "description": "PixelScript parser and Canvas/Pixi rendering engine used by Dotwright",
+  "type": "module",
+  "license": "MIT",
+  "files": ["dist", "README.md"],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepublishOnly": "pnpm build"
+  },
+  "dependencies": {
+    "pixi.js": "^8.23.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bunchcodes/dotwright.git",
+    "directory": "packages/pixelscript"
+  },
+  "keywords": ["pixel-art", "canvas", "pixi", "pixelscript", "dotwright"]
+}

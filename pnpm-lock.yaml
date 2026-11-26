@@ -12,6 +12,61 @@ importers:
         specifier: ^6.20.4
         version: 6.20.4
       '@codemirror/commands':
+        specifier: ^6.11.2
+        version: 6.11.2
+      '@codemirror/language':
+        specifier: ^6.13.1
+        version: 6.13.1
+      '@codemirror/lint':
+        specifier: ^6.9.8
+        version: 6.9.8
+      '@codemirror/state':
+        specifier: ^6.7.6
+        version: 6.7.6
+      '@codemirror/view':
+        specifier: ^6.44.0
+        version: 6.44.0
+      '@lezer/highlight':
+        specifier: ^1.2.5
+        version: 1.2.5
+      '@replit/codemirror-vim':
+        specifier: ^6.4.0
+        version: 6.4.0(@codemirror/commands@6.11.2)(@codemirror/language@6.13.1)(@codemirror/search@6.7.3)(@codemirror/state@6.7.6)(@codemirror/view@6.44.0)
+      codemirror:
+        specifier: ^6.0.2
+        version: 6.0.2
+      dotwright-editor:
+        specifier: workspace:*
+        version: link:packages/editor
+      dotwright-pixelscript:
+        specifier: workspace:*
+        version: link:packages/pixelscript
+      lucide-solid:
+        specifier: ^0.562.0
+        version: 0.562.0(solid-js@1.9.20)
+      pixi.js:
+        specifier: ^8.23.0
+        version: 8.23.0
+      solid-js:
+        specifier: ^1.9.20
+        version: 1.9.20
+    devDependencies:
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^7.3.8
+        version: 7.3.8
+      vite-plugin-solid:
+        specifier: ^2.11.17
+        version: 2.11.17(solid-js@1.9.20)(vite@7.3.8)
+
+  packages/editor:
+    dependencies:
+      '@codemirror/autocomplete':
+        specifier: ^6.20.4
+        version: 6.20.4
+      '@codemirror/commands':
         specifier: ^6.11.1
         version: 6.11.2
       '@codemirror/language':
@@ -35,16 +90,16 @@ importers:
       codemirror:
         specifier: ^6.0.2
         version: 6.0.2
+      dotwright-pixelscript:
+        specifier: ^0.1.0
+        version: 0.1.0
       lucide-solid:
         specifier: ^0.562.0
         version: 0.562.0(solid-js@1.9.20)
-      pixi.js:
-        specifier: ^8.23.0
-        version: 8.23.0
+    devDependencies:
       solid-js:
         specifier: ^1.9.10
         version: 1.9.20
-    devDependencies:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -54,6 +109,16 @@ importers:
       vite-plugin-solid:
         specifier: ^2.11.10
         version: 2.11.17(solid-js@1.9.20)(vite@7.3.8)
+
+  packages/pixelscript:
+    dependencies:
+      pixi.js:
+        specifier: ^8.23.0
+        version: 8.23.0
+    devDependencies:
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
 
 packages:
 
@@ -564,6 +629,9 @@ packages:
     peerDependenciesMeta:
       supports-color:
         optional: true
+
+  dotwright-pixelscript@0.1.0:
+    resolution: {integrity: sha512-cmkFUJqpmFXdrg9kzDKwqmDhwB72EbRc+/pHKq1g2qVKrjt4GlHjKYcSG8C2Bz3pLUrCZFNp7tqWLCsP44dR3w==}
 
   earcut@3.2.4:
     resolution: {integrity: sha512-FHc6yNpnTORB0tM5kmZ03iD2mDuNakDE2lvf4Hw1XkfxtEHIGVi01B/GqUSwx+NcC1WGjidAfpTXzeALtPtfpg==}
@@ -1235,6 +1303,10 @@ snapshots:
   debug@4.4.3:
     dependencies:
       ms: 2.1.3
+
+  dotwright-pixelscript@0.1.0:
+    dependencies:
+      pixi.js: 8.23.0
 
   earcut@3.2.4: {}
 
