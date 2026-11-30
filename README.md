@@ -48,21 +48,33 @@ Dotwright uses workspace dependencies while developing these packages. Morthvale
    pnpm build
    ```
 
-3. Bump the changed package version:
+3. Build, bump, and publish the editor with one command:
 
    ```bash
-   pnpm --filter dotwright-pixelscript exec npm version patch --no-git-tag-version
-   pnpm --filter dotwright-editor exec npm version patch --no-git-tag-version
+   pnpm release patch
    ```
 
-4. If the parser version changed, update `dotwright-pixelscript` in `packages/editor/package.json`.
-5. Publish the parser before the editor:
+   Replace `patch` with `minor` or `major` as needed. The editor is the default;
+   `pnpm release:editor patch` is an equivalent explicit form.
+
+   If publishing fails after the version was bumped, retry the current version
+   without another bump:
 
    ```bash
-   pnpm release:pixelscript
-   pnpm release:editor
+   pnpm release retry
    ```
 
+   The explicit package forms are `pnpm release:editor retry` and
+   `pnpm release:pixelscript retry`.
+
+4. Release PixelScript explicitly when the parser changes:
+
+   ```bash
+   pnpm release:pixelscript patch
+   ```
+
+5. If the parser version changed, update `dotwright-pixelscript` in
+   `packages/editor/package.json`, then release the editor after the parser.
 6. Upgrade Morthvale to the published versions and run its production build.
 
 Do not add visual-editor behavior directly to either application wrapper. Product-specific wrappers own persistence and metadata; shared interactions belong in `packages/editor`.
