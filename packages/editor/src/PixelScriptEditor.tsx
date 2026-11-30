@@ -406,6 +406,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     command: PixelArtCommand,
     pointIndex: number,
     point: CanvasPoint,
+    options: { breakMirroredPathHandles?: boolean } = {},
   ): PixelArtCommand | null => {
     const x = Math.round(point.x);
     const y = Math.round(point.y);
@@ -467,40 +468,138 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
       if (pointIndex === 2) return { ...command, control2X: x, control2Y: y };
       if (pointIndex === 3) return { ...command, x2: x, y2: y };
     } else if (command.type === "path" || command.type === "strokePath") {
-      let currentPoint = 0;
-      const segments = command.segments.map((segment) => {
+      type PathPointKind = "endpoint" | "quadraticControl" | "control1" | "control2";
+      const pointReferences: Array<{ segmentIndex: number; kind: PathPointKind }> = [];
+      command.segments.forEach((segment, segmentIndex) => {
         if (segment.type === "M" || segment.type === "L") {
-          const matches = currentPoint === pointIndex;
-          currentPoint += 1;
-          return matches ? { ...segment, x, y } : segment;
+          pointReferences.push({ segmentIndex, kind: "endpoint" });
+        } else if (segment.type === "Q") {
+          pointReferences.push(
+            { segmentIndex, kind: "quadraticControl" },
+            { segmentIndex, kind: "endpoint" },
+          );
+        } else if (segment.type === "C") {
+          pointReferences.push(
+            { segmentIndex, kind: "control1" },
+            { segmentIndex, kind: "control2" },
+            { segmentIndex, kind: "endpoint" },
+          );
         }
-        if (segment.type === "Q") {
-          const controlMatches = currentPoint === pointIndex;
-          currentPoint += 1;
-          const endpointMatches = currentPoint === pointIndex;
-          currentPoint += 1;
-          return {
-            ...segment,
-            ...(controlMatches ? { controlX: x, controlY: y } : {}),
-            ...(endpointMatches ? { x, y } : {}),
-          };
-        }
-        if (segment.type === "C") {
-          const control1Matches = currentPoint === pointIndex;
-          currentPoint += 1;
-          const control2Matches = currentPoint === pointIndex;
-          currentPoint += 1;
-          const endpointMatches = currentPoint === pointIndex;
-          currentPoint += 1;
-          return {
-            ...segment,
-            ...(control1Matches ? { control1X: x, control1Y: y } : {}),
-            ...(control2Matches ? { control2X: x, control2Y: y } : {}),
-            ...(endpointMatches ? { x, y } : {}),
-          };
-        }
-        return segment;
       });
+      const reference = pointReferences[pointIndex];
+      if (!reference) return null;
+
+      const originalSegments = command.segments;
+      const segments = command.segments.map((segment) => ({ ...segment })) as typeof command.segments;
+      const originalSegment = originalSegments[reference.segmentIndex];
+      const segment = segments[reference.segmentIndex];
+      const previousEndpointIndex = (from: number) => {
+        for (let index = from - 1; index >= 0; index -= 1) {
+          if (originalSegments[index].type !== "Z") return index;
+        }
+        return -1;
+      };
+      const nextSegmentIndex = (from: number) => {
+        for (let index = from + 1; index < originalSegments.length; index += 1) {
+          if (originalSegments[index].type !== "Z") return index;
+        }
+        return -1;
+      };
+      const endpoint = (segmentIndex: number) => {
+        const candidate = originalSegments[segmentIndex];
+        return candidate && candidate.type !== "Z"
+          ? { x: candidate.x, y: candidate.y }
+          : null;
+      };
+      const mirrored = (
+        anchor: CanvasPoint,
+        first: CanvasPoint,
+        second: CanvasPoint,
+      ) => Math.hypot(
+        first.x + second.x - anchor.x * 2,
+        first.y + second.y - anchor.y * 2,
+      ) < 0.01;
+
+      if (reference.kind === "endpoint" && originalSegment.type !== "Z" && segment.type !== "Z") {
+        const deltaX = x - originalSegment.x;
+        const deltaY = y - originalSegment.y;
+        segment.x = x;
+        segment.y = y;
+        if (segment.type === "C") {
+          segment.control2X += deltaX;
+          segment.control2Y += deltaY;
+        }
+        const nextIndex = nextSegmentIndex(reference.segmentIndex);
+        const next = nextIndex >= 0 ? segments[nextIndex] : null;
+        if (next?.type === "C") {
+          next.control1X += deltaX;
+          next.control1Y += deltaY;
+        }
+      } else if (
+        reference.kind === "quadraticControl"
+        && segment.type === "Q"
+      ) {
+        segment.controlX = x;
+        segment.controlY = y;
+      } else if (
+        reference.kind === "control1"
+        && segment.type === "C"
+        && originalSegment.type === "C"
+      ) {
+        const previousIndex = previousEndpointIndex(reference.segmentIndex);
+        const anchor = endpoint(previousIndex);
+        const previous = previousIndex >= 0 ? segments[previousIndex] : null;
+        const originalPrevious = previousIndex >= 0 ? originalSegments[previousIndex] : null;
+        const wasMirrored = Boolean(
+          anchor
+          && originalPrevious?.type === "C"
+          && mirrored(
+            anchor,
+            { x: originalSegment.control1X, y: originalSegment.control1Y },
+            { x: originalPrevious.control2X, y: originalPrevious.control2Y },
+          )
+        );
+        segment.control1X = x;
+        segment.control1Y = y;
+        if (
+          !options.breakMirroredPathHandles
+          && wasMirrored
+          && anchor
+          && previous?.type === "C"
+        ) {
+          previous.control2X = Math.round(anchor.x * 2 - x);
+          previous.control2Y = Math.round(anchor.y * 2 - y);
+        }
+      } else if (
+        reference.kind === "control2"
+        && segment.type === "C"
+        && originalSegment.type === "C"
+      ) {
+        const anchor = endpoint(reference.segmentIndex);
+        const nextIndex = nextSegmentIndex(reference.segmentIndex);
+        const next = nextIndex >= 0 ? segments[nextIndex] : null;
+        const originalNext = nextIndex >= 0 ? originalSegments[nextIndex] : null;
+        const wasMirrored = Boolean(
+          anchor
+          && originalNext?.type === "C"
+          && mirrored(
+            anchor,
+            { x: originalSegment.control2X, y: originalSegment.control2Y },
+            { x: originalNext.control1X, y: originalNext.control1Y },
+          )
+        );
+        segment.control2X = x;
+        segment.control2Y = y;
+        if (
+          !options.breakMirroredPathHandles
+          && wasMirrored
+          && anchor
+          && next?.type === "C"
+        ) {
+          next.control1X = Math.round(anchor.x * 2 - x);
+          next.control1Y = Math.round(anchor.y * 2 - y);
+        }
+      }
       return { ...command, segments } as PixelArtCommand;
     }
     return null;
@@ -1299,6 +1398,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
           selection.command,
           editHandleDrag.pointIndex,
           nextPoint,
+          { breakMirroredPathHandles: event.altKey },
         );
         if (nextCommand) {
           replaceSelectedEditorLine(
@@ -2036,6 +2136,9 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     if (visualTool() === "edit") {
       const selection = selectedVisualObject();
       if (!selection) return "Place the code cursor on a drawable object to edit it.";
+      if (selection.command.type === "path" || selection.command.type === "strokePath") {
+        return "Drag anchors or Bézier handles · Alt/Option-drag breaks a mirrored handle pair.";
+      }
       return supportsEditablePoints(selection.command)
         ? "Edit properties above or drag a highlighted edit handle."
         : "Edit this object's properties in the fields above.";
