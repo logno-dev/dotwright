@@ -837,10 +837,10 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     const rawX = contentX / contentWidth * canvas.width;
     const rawY = contentY / contentHeight * canvas.height;
     const x = boundsMode === "clamp"
-      ? Math.max(0, Math.min(canvas.width - 1, rawX))
+      ? Math.max(0, Math.min(canvas.width, rawX))
       : rawX;
     const y = boundsMode === "clamp"
-      ? Math.max(0, Math.min(canvas.height - 1, rawY))
+      ? Math.max(0, Math.min(canvas.height, rawY))
       : rawY;
     return snapToPixel
       ? { x: Math.floor(x), y: Math.floor(y) }
@@ -848,8 +848,8 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
   };
 
   const clampCanvasPoint = (point: CanvasPoint): CanvasPoint => ({
-    x: Math.max(0, Math.min(preview.width - 1, point.x)),
-    y: Math.max(0, Math.min(preview.height - 1, point.y)),
+    x: Math.max(0, Math.min(preview.width, point.x)),
+    y: Math.max(0, Math.min(preview.height, point.y)),
   });
 
   const updatePreviewCoordinate = (event: PointerEvent) => {
@@ -1136,7 +1136,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
   const handlePreviewPointerDown = (
     event: PointerEvent & { currentTarget: HTMLDivElement },
   ) => {
-    preview.focus({ preventScroll: true });
+    event.currentTarget.focus({ preventScroll: true });
     if (previewPanning()) {
       previewPanDragState = {
         startClientX: event.clientX,
@@ -1542,7 +1542,12 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     if (!moveMode()) {
       const pathKeyboardActive = ["path", "strokePath"].includes(visualTool())
         && pathNodes().length > 0
-        && event.target === preview;
+        && (
+          event.target === preview
+          || event.target === previewStage
+          || document.activeElement === preview
+          || document.activeElement === previewStage
+        );
       if (
         pathKeyboardActive
         && (event.key === "Backspace" || event.key === "Delete")
@@ -2437,6 +2442,8 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
                 panning: previewPanning(),
               }}
               ref={previewStage}
+              tabIndex={0}
+              aria-label="Interactive pixel artwork viewport"
               onPointerDown={handlePreviewPointerDown}
               onPointerMove={handlePreviewPointerMove}
               onPointerUp={handlePreviewPointerUp}
