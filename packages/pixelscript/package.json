@@ -1,6 +1,6 @@
 {
   "name": "dotwright-pixelscript",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "PixelScript parser and Canvas/Pixi rendering engine used by Dotwright",
   "type": "module",
   "license": "MIT",
@@ -14,6 +14,7 @@
     }
   },
   "scripts": {
+    "test": "pnpm build && node --test tests/*.test.mjs",
     "build": "tsc -p tsconfig.json",
     "prepublishOnly": "pnpm build"
   },

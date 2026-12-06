@@ -1,0 +1,89 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function setup(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem("dotwright.files.v1", JSON.stringify([{
+      id: "paint-test", name: "Paint test", width: 16, height: 16,
+      source: "rect 0 0 1 1 #112233", createdAt: Date.now(), updatedAt: Date.now(),
+    }]));
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(page.locator(".cm-content")).toBeVisible();
+  await page.getByRole("button", { name: "Pixel paint", exact: true }).click();
+}
+async function stroke(page: Page, from: [number, number], to = from) {
+  const canvas = page.getByLabel("Pixel painting canvas", { exact: true });
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + from[0] * 8 + 4, box.y + from[1] * 8 + 4);
+  await page.mouse.down();
+  await page.mouse.move(box.x + to[0] * 8 + 4, box.y + to[1] * 8 + 4, { steps: 4 });
+  await page.mouse.up();
+}
+async function pixel(page: Page, x: number, y: number) {
+  return page.getByLabel("Pixel painting canvas", { exact: true }).evaluate((canvas: HTMLCanvasElement, point) =>
+    Array.from(canvas.getContext("2d")!.getImageData(point[0], point[1], 1, 1).data), [x, y]);
+}
+
+test("painting is continuous, undoable per stroke, and retains scripted artwork", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await setup(page);
+  await stroke(page, [2, 2], [8, 2]);
+  expect(await pixel(page, 5, 2)).toEqual([126, 156, 216, 255]);
+  expect(await pixel(page, 0, 0)).toEqual([17, 34, 51, 255]);
+  await page.getByLabel("Undo paint stroke").click();
+  expect(await pixel(page, 5, 2)).toEqual([0, 0, 0, 0]);
+  await page.getByLabel("Redo paint stroke").click();
+  expect(await pixel(page, 5, 2)).toEqual([126, 156, 216, 255]);
+  await page.getByRole("button", { name: "Eraser", exact: true }).click();
+  await stroke(page, [5, 2]);
+  expect(await pixel(page, 5, 2)).toEqual([0, 0, 0, 0]);
+  await page.getByRole("button", { name: "Script & shapes", exact: true }).click();
+  await expect(page.locator(".cm-content")).toContainText("pixels 0 0 16 16");
+  await expect(page.locator(".cm-content")).toContainText("rect 0 0 1 1 #112233");
+  expect(errors).toEqual([]);
+});
+
+test("fill, shapes, palette sampling, selection move and cancellation work", async ({ page }) => {
+  await setup(page);
+  await page.getByLabel("Paint color or runtime variable").fill("#ff0000");
+  await page.getByRole("button", { name: "Rectangle", exact: true }).click();
+  await page.getByText("Filled shapes", { exact: true }).click();
+  await stroke(page, [2, 2], [4, 4]);
+  expect(await pixel(page, 3, 3)).toEqual([255, 0, 0, 255]);
+  await page.getByLabel("Paint color or runtime variable").fill("#00ff00");
+  await page.getByRole("button", { name: "Fill", exact: true }).click();
+  await stroke(page, [3, 3]);
+  expect(await pixel(page, 2, 2)).toEqual([0, 255, 0, 255]);
+  expect(await pixel(page, 5, 5)).toEqual([0, 0, 0, 0]);
+  await page.getByRole("button", { name: "Eyedropper", exact: true }).click();
+  await stroke(page, [3, 3]);
+  await expect(page.getByLabel("Paint color or runtime variable")).toHaveValue("#00ff00");
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await stroke(page, [2, 2], [4, 4]);
+  await page.getByRole("button", { name: "Move selection", exact: true }).click();
+  await stroke(page, [3, 3], [8, 8]);
+  expect(await pixel(page, 8, 8)).toEqual([0, 255, 0, 255]);
+  expect(await pixel(page, 3, 3)).toEqual([0, 0, 0, 0]);
+  await page.getByRole("button", { name: "Brush", exact: true }).click();
+  const box = (await page.getByLabel("Pixel painting canvas", { exact: true }).boundingBox())!;
+  await page.mouse.move(box.x + 84, box.y + 84);
+  await page.mouse.down();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  expect(await pixel(page, 10, 10)).toEqual([0, 0, 0, 0]);
+});
+
+test("painted layers persist, reopen in paint mode, and export as PNG", async ({ page }) => {
+  await setup(page);
+  await stroke(page, [6, 6]);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export PNG", exact: true }).click();
+  expect((await download).suggestedFilename()).toMatch(/\.png$/);
+  await page.getByRole("button", { name: "Save locally", exact: true }).click();
+  await page.getByRole("button", { name: "Back to local files", exact: true }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pixel paint", exact: true })).toHaveAttribute("aria-pressed", "true");
+  expect(await pixel(page, 6, 6)).toEqual([126, 156, 216, 255]);
+});

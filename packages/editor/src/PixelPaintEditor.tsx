@@ -1,0 +1,301 @@
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { Brush, Eraser, PaintBucket, Pipette, Minus, Square, Circle, Scan, Move, Hand, Undo2, Redo2 } from "lucide-solid";
+import {
+  decodePixelGrid, encodePixelGrid, parsePixelArt, pixelArtSourceWithCanvas,
+  renderPixelArtToCanvas, type PixelGrid, type PixelArtVariables,
+} from "dotwright-pixelscript";
+
+type Point = { x: number; y: number };
+type Box = { x: number; y: number; width: number; height: number };
+type Tool = "brush" | "eraser" | "fill" | "picker" | "line" | "rect" | "ellipse" | "select" | "move" | "pan";
+const tools = [
+  { id: "brush", label: "Brush", icon: Brush }, { id: "eraser", label: "Eraser", icon: Eraser },
+  { id: "fill", label: "Fill", icon: PaintBucket }, { id: "picker", label: "Eyedropper", icon: Pipette },
+  { id: "line", label: "Line", icon: Minus }, { id: "rect", label: "Rectangle", icon: Square },
+  { id: "ellipse", label: "Ellipse", icon: Circle }, { id: "select", label: "Select", icon: Scan },
+  { id: "move", label: "Move selection", icon: Move }, { id: "pan", label: "Pan", icon: Hand },
+] as const;
+const clone = (grid: PixelGrid): PixelGrid => ({ ...grid, palette: [...grid.palette], cells: [...grid.cells] });
+const boxBetween = (a: Point, b: Point): Box => ({
+  x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
+  width: Math.abs(a.x - b.x) + 1, height: Math.abs(a.y - b.y) + 1,
+});
+
+export default function PixelPaintEditor(props: {
+  source: string; width: number; height: number; variables?: PixelArtVariables;
+  onChange: (source: string) => void; onUndo: () => void; onRedo: () => void;
+}) {
+  const [tool, setTool] = createSignal<Tool>("brush");
+  const [color, setColor] = createSignal("#7e9cd8");
+  const [size, setSize] = createSignal(1);
+  const [round, setRound] = createSignal(false);
+  const [filled, setFilled] = createSignal(false);
+  const [zoom, setZoom] = createSignal(8);
+  const [gridVisible, setGridVisible] = createSignal(true);
+  const [draft, setDraft] = createSignal<PixelGrid | null>(null);
+  const [selection, setSelection] = createSignal<Box | null>(null);
+  const [message, setMessage] = createSignal("");
+  let canvas!: HTMLCanvasElement;
+  let viewport!: HTMLDivElement;
+  let gesture: {
+    id: number; start: Point; last: Point; baseline: PixelGrid; source: string;
+    line: number; tool: Tool; selection: Box | null; scroll: Point; client: Point;
+  } | null = null;
+
+  const layer = createMemo(() => {
+    const lines = props.source.split(/\r?\n/);
+    let line = -1;
+    lines.forEach((value, index) => { if (/^\s*pixels\s/i.test(value)) line = index; });
+    try {
+      return { line, grid: line < 0 ? {
+        x: 0, y: 0, width: props.width, height: props.height, palette: [],
+        cells: Array(props.width * props.height).fill(0),
+      } : decodePixelGrid(lines[line].split("//", 1)[0]), error: "" };
+    } catch (error) {
+      return { line, grid: null, error: String(error) };
+    }
+  });
+  const current = () => draft() || layer().grid;
+  const sourceWithGrid = (grid: PixelGrid, original = props.source, line = layer().line) => {
+    const lines = original.split(/\r?\n/);
+    if (line < 0) lines.push(encodePixelGrid(grid));
+    else {
+      const comment = lines[line].indexOf("//");
+      lines[line] = encodePixelGrid(grid) + (comment >= 0 ? ` ${lines[line].slice(comment)}` : "");
+    }
+    return lines.join("\n");
+  };
+  const paintIndex = (grid: PixelGrid) => {
+    const value = color().trim();
+    if (!/^(?:#[\da-f]{6}|\$?[A-Za-z_]\w*)$/i.test(value)) throw new Error("Choose a hex color, named color or $variable.");
+    let index = grid.palette.indexOf(value);
+    if (index < 0) {
+      if (grid.palette.length >= 256) throw new Error("The layer palette is full (256 colors).");
+      index = grid.palette.push(value) - 1;
+    }
+    return index + 1;
+  };
+  const write = (grid: PixelGrid, x: number, y: number, index: number) => {
+    const selected = selection();
+    if (x < 0 || y < 0 || x >= grid.width || y >= grid.height) return;
+    if (selected && (x < selected.x || y < selected.y ||
+      x >= selected.x + selected.width || y >= selected.y + selected.height)) return;
+    grid.cells[y * grid.width + x] = index;
+  };
+  const stamp = (grid: PixelGrid, point: Point, index: number) => {
+    const diameter = size();
+    const offset = Math.floor((diameter - 1) / 2);
+    for (let y = 0; y < diameter; y++) for (let x = 0; x < diameter; x++) {
+      if (round() && Math.hypot(x - (diameter - 1) / 2, y - (diameter - 1) / 2) > diameter / 2) continue;
+      write(grid, point.x + x - offset, point.y + y - offset, index);
+    }
+  };
+  const line = (a: Point, b: Point, visit: (point: Point) => void) => {
+    let { x, y } = a;
+    const dx = Math.abs(b.x - x), dy = -Math.abs(b.y - y);
+    const sx = x < b.x ? 1 : -1, sy = y < b.y ? 1 : -1;
+    let error = dx + dy;
+    for (;;) {
+      visit({ x, y });
+      if (x === b.x && y === b.y) break;
+      const twice = error * 2;
+      if (twice >= dy) { error += dy; x += sx; }
+      if (twice <= dx) { error += dx; y += sy; }
+    }
+  };
+  const pointAt = (event: PointerEvent, grid: PixelGrid): Point => {
+    const bounds = canvas.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(grid.width - 1, Math.floor((event.clientX - bounds.left) / zoom()) - grid.x)),
+      y: Math.max(0, Math.min(grid.height - 1, Math.floor((event.clientY - bounds.top) / zoom()) - grid.y)),
+    };
+  };
+  const update = (event: PointerEvent) => {
+    if (!gesture || gesture.id !== event.pointerId) return;
+    if (gesture.tool === "fill") return;
+    if (gesture.tool === "pan") {
+      viewport.scrollLeft = gesture.scroll.x - event.clientX + gesture.client.x;
+      viewport.scrollTop = gesture.scroll.y - event.clientY + gesture.client.y;
+      return;
+    }
+    const point = pointAt(event, gesture.baseline);
+    if (gesture.tool === "select") {
+      setSelection(boxBetween(gesture.start, point));
+      return;
+    }
+    const grid = clone(["brush", "eraser"].includes(gesture.tool) ? current()! : gesture.baseline);
+    if (gesture.tool === "move") {
+      const selected = gesture.selection;
+      if (!selected) return;
+      const dx = point.x - gesture.start.x, dy = point.y - gesture.start.y;
+      for (let y = 0; y < selected.height; y++) for (let x = 0; x < selected.width; x++)
+        grid.cells[(selected.y + y) * grid.width + selected.x + x] = 0;
+      for (let y = 0; y < selected.height; y++) for (let x = 0; x < selected.width; x++) {
+        const tx = selected.x + x + dx, ty = selected.y + y + dy;
+        if (tx >= 0 && ty >= 0 && tx < grid.width && ty < grid.height)
+          grid.cells[ty * grid.width + tx] = gesture.baseline.cells[(selected.y + y) * grid.width + selected.x + x];
+      }
+    } else {
+      const index = gesture.tool === "eraser" ? 0 : paintIndex(grid);
+      if (["brush", "eraser", "line"].includes(gesture.tool)) {
+        line(gesture.tool === "line" ? gesture.start : gesture.last, point, (p) => stamp(grid, p, index));
+      } else if (gesture.tool === "rect" || gesture.tool === "ellipse") {
+        const box = boxBetween(gesture.start, point);
+        const inside = (x: number, y: number) =>
+          ((x - (box.width - 1) / 2) / (box.width / 2)) ** 2 +
+          ((y - (box.height - 1) / 2) / (box.height / 2)) ** 2 <= 1;
+        for (let y = 0; y < box.height; y++) for (let x = 0; x < box.width; x++) {
+          const edge = gesture.tool === "rect"
+            ? x === 0 || y === 0 || x === box.width - 1 || y === box.height - 1
+            : inside(x, y) && (!inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1));
+          if ((filled() && (gesture.tool === "rect" || inside(x, y))) || edge)
+            write(grid, box.x + x, box.y + y, index);
+        }
+      }
+    }
+    gesture.last = point;
+    setDraft(grid);
+  };
+  const cancel = () => { gesture = null; setDraft(null); };
+  const down = (event: PointerEvent & { currentTarget: HTMLCanvasElement }) => {
+    if (event.button !== 0 && event.button !== 1) return;
+    const baseline = layer().grid;
+    if (!baseline || gesture) return;
+    setMessage("");
+    event.preventDefault();
+    event.currentTarget.focus();
+    const point = pointAt(event, baseline);
+    if (tool() === "picker") {
+      const index = baseline.cells[point.y * baseline.width + point.x];
+      if (index) setColor(baseline.palette[index - 1]);
+      else setMessage("Transparent pixel. Use the eraser to paint transparency.");
+      return;
+    }
+    gesture = { id: event.pointerId, start: point, last: point, baseline: clone(baseline),
+      source: props.source, line: layer().line, tool: event.button === 1 ? "pan" : tool(),
+      selection: selection(), scroll: { x: viewport.scrollLeft, y: viewport.scrollTop },
+      client: { x: event.clientX, y: event.clientY } };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    try {
+      if (gesture.tool === "fill") {
+        const grid = clone(baseline), index = paintIndex(grid);
+        const original = grid.cells[point.y * grid.width + point.x];
+        const queue = [point.y * grid.width + point.x], visited = new Set<number>();
+        while (queue.length) {
+          const position = queue.pop()!;
+          if (visited.has(position) || grid.cells[position] !== original) continue;
+          visited.add(position);
+          const x = position % grid.width, y = Math.floor(position / grid.width);
+          const before = grid.cells[position];
+          write(grid, x, y, index);
+          if (grid.cells[position] === before && before !== index) continue;
+          if (x > 0) queue.push(position - 1);
+          if (x + 1 < grid.width) queue.push(position + 1);
+          if (y > 0) queue.push(position - grid.width);
+          if (y + 1 < grid.height) queue.push(position + grid.width);
+        }
+        setDraft(grid);
+      } else update(event);
+    } catch (error) { setMessage(String(error)); cancel(); }
+  };
+  const up = (event: PointerEvent & { currentTarget: HTMLCanvasElement }) => {
+    if (!gesture || gesture.id !== event.pointerId) return;
+    const active = gesture;
+    try {
+      if (!["fill", "picker"].includes(active.tool)) update(event);
+      const result = draft();
+      if (result && props.source === active.source) {
+        const next = sourceWithGrid(result, active.source, active.line);
+        if (next !== props.source) props.onChange(next);
+        if (active.tool === "move") setSelection(null);
+      }
+    } catch (error) { setMessage(String(error)); }
+    cancel();
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+  createEffect(() => { props.source; cancel(); });
+  createEffect(() => { props.width; props.height; cancel(); setSelection(null); });
+  createEffect(() => {
+    const grid = current();
+    const source = grid && draft() ? sourceWithGrid(grid) : props.source;
+    if (!canvas) return;
+    canvas.width = props.width;
+    canvas.height = props.height;
+    renderPixelArtToCanvas(canvas.getContext("2d")!, pixelArtSourceWithCanvas(source, props.width, props.height), props.variables, { allowPartial: true });
+    const selected = selection();
+    const context = canvas.getContext("2d");
+    if (selected && context && grid) {
+      context.strokeStyle = "#ffffff";
+      context.lineWidth = 1 / zoom();
+      context.setLineDash([2 / zoom(), 2 / zoom()]);
+      context.strokeRect(selected.x + grid.x, selected.y + grid.y, selected.width, selected.height);
+    }
+  });
+  const swatchColor = (token: string) => {
+    const definitions = props.source.split(/\r?\n/).filter((line) => /^\s*color\s/.test(line)).join("\n");
+    const parsed = parsePixelArt(`canvas 1 1\n${definitions}\nrect 0 0 1 1 ${token}`, props.variables);
+    const command = parsed.commands[0];
+    return command && "color" in command && typeof command.color === "number"
+      ? `#${command.color.toString(16).padStart(6, "0")}` : "transparent";
+  };
+  return <section class="pixel-paint-editor" onKeyDown={(event) => {
+    if ((event.target as HTMLElement).matches("input,select")) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+      event.preventDefault(); cancel(); event.shiftKey ? props.onRedo() : props.onUndo();
+    } else if (event.key === "Escape") { cancel(); setSelection(null); }
+    else if (event.key === "Delete" || event.key === "Backspace") {
+      const grid = layer().grid;
+      if (grid && selection()) {
+        event.preventDefault();
+        const next = clone(grid), box = selection()!;
+        for (let y = box.y; y < box.y + box.height; y++)
+          for (let x = box.x; x < box.x + box.width; x++) next.cells[y * next.width + x] = 0;
+        props.onChange(sourceWithGrid(next));
+      }
+    }
+  }}>
+    <div class="pixel-paint-controls" role="toolbar" aria-label="Pixel painting tools">
+      <For each={tools}>{(item) => <button type="button" classList={{ active: tool() === item.id }}
+        title={item.label} aria-label={item.label} aria-pressed={tool() === item.id}
+        onClick={() => { cancel(); setTool(item.id); }}><item.icon size={16} /></button>}</For>
+      <button type="button" title="Undo" aria-label="Undo paint stroke" onClick={() => { cancel(); props.onUndo(); }}><Undo2 size={16} /></button>
+      <button type="button" title="Redo" aria-label="Redo paint stroke" onClick={() => { cancel(); props.onRedo(); }}><Redo2 size={16} /></button>
+      <label>Color <input type="color" value={/^#[\da-f]{6}$/i.test(color()) ? color() : "#7e9cd8"} onInput={(event) => setColor(event.currentTarget.value)} /></label>
+      <input aria-label="Paint color or runtime variable" value={color()} onInput={(event) => setColor(event.currentTarget.value)} />
+      <label>Brush <input aria-label="Brush size" type="number" min="1" max="32" value={size()}
+        onInput={(event) => setSize(Math.max(1, Math.min(32, Number(event.currentTarget.value) || 1)))} /></label>
+      <label><input type="checkbox" checked={round()} onChange={(event) => setRound(event.currentTarget.checked)} />Round</label>
+      <label><input type="checkbox" checked={filled()} onChange={(event) => setFilled(event.currentTarget.checked)} />Filled shapes</label>
+      <label>Zoom <select value={zoom()} onChange={(event) => setZoom(Number(event.currentTarget.value))}>
+        <For each={[1, 2, 4, 8, 12, 16, 24, 32]}>{(value) => <option value={value}>{value * 100}%</option>}</For>
+      </select></label>
+      <label><input type="checkbox" checked={gridVisible()} onChange={(event) => setGridVisible(event.currentTarget.checked)} />Grid</label>
+      <button type="button" onClick={() => setSelection(null)}>Deselect</button>
+    </div>
+    <div class="pixel-paint-palette" aria-label="Layer palette">
+      <For each={layer().grid?.palette || []}>{(token) => <button type="button" title={token} aria-label={`Paint with ${token}`}
+        classList={{ active: color() === token }} style={{ "background-color": swatchColor(token) }}
+        onClick={() => setColor(token)} />}</For>
+      <For each={Object.entries(props.variables || {}).filter(([, value]) => typeof value === "string" && /^#[\da-f]{6}$/i.test(value))}>
+        {([name, value]) => <button type="button" title={`$${name}`} aria-label={`Paint with $${name}`}
+          classList={{ active: color() === `$${name}` }} style={{ "background-color": String(value) }}
+          onClick={() => setColor(`$${name}`)} />}
+      </For>
+    </div>
+    <p class="pixel-paint-help">Paint edits the last pixel layer; scripted shapes stay intact. Erasing reveals layers beneath. Select a region to constrain painting, then use Move to reposition it. Escape cancels; Delete clears a selection.</p>
+    <Show when={layer().error || message()}><p role="status">{layer().error || message()}</p></Show>
+    <div class="pixel-paint-viewport" ref={viewport}>
+      <div class="pixel-paint-surface" style={{
+        width: `${props.width * zoom()}px`, height: `${props.height * zoom()}px`,
+        "--paint-zoom": `${zoom()}px`,
+      }}>
+        <canvas ref={canvas} tabIndex={0} aria-label="Pixel painting canvas"
+          style={{ width: "100%", height: "100%", cursor: tool() === "pan" ? "grab" : "crosshair" }}
+          onPointerDown={down} onPointerMove={(event) => {
+            try { update(event); } catch (error) { setMessage(String(error)); cancel(); }
+          }} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={cancel} />
+        <Show when={gridVisible() && zoom() >= 4}><div class="pixel-paint-grid" /></Show>
+      </div>
+    </div>
+  </section>;
+}

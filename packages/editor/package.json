@@ -1,6 +1,6 @@
 {
   "name": "dotwright-editor",
-  "version": "0.1.7",
+  "version": "0.2.0",
   "description": "Reusable SolidJS PixelScript editor and direct-manipulation pixel-art workbench",
   "type": "module",
   "license": "MIT",
@@ -31,7 +31,7 @@
     "@lezer/highlight": "^1.2.5",
     "@replit/codemirror-vim": "^6.4.0",
     "codemirror": "^6.0.2",
-    "dotwright-pixelscript": "^0.1.0",
+    "dotwright-pixelscript": "workspace:^",
     "lucide-solid": "^0.562.0"
   },
   "peerDependencies": {

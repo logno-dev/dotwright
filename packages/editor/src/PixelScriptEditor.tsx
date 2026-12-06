@@ -23,6 +23,8 @@ import {
 } from "lucide-solid";
 import type { Compartment } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import { undo, redo, isolateHistory } from "@codemirror/commands";
+import PixelPaintEditor from "./PixelPaintEditor";
 import "./PixelScriptEditor.css";
 import {
   parsePixelArt,
@@ -83,6 +85,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     props.source ? stripPixelArtCanvasCommand(props.source) : STARTER_SOURCE,
   );
   const [showReference, setShowReference] = createSignal(false);
+  const [paintMode, setPaintMode] = createSignal(/^\s*pixels\s/im.test(props.source));
   const [showValidationDetails, setShowValidationDetails] = createSignal(false);
   const [vimEnabled, setVimEnabled] = createSignal(false);
   const [previewCoordinate, setPreviewCoordinate] = createSignal<{ x: number; y: number } | null>(null);
@@ -1744,6 +1747,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     if (editorDisposed) return;
 
     const commands = new Set([
+      "pixels",
       "canvas",
       "color",
       "number",
@@ -1826,6 +1830,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
         from: word.from,
         options: [
           snippetCompletion("color ${name} ${value}", { label: "color", type: "keyword", detail: "Define a color alias" }),
+          snippetCompletion("pixels 0 0 1 1 ${color} 1:1", { label: "pixels", type: "keyword", detail: "Palette-indexed pixel layer (use Pixel paint to edit)" }),
           snippetCompletion("number ${name} ${value}", { label: "number", type: "keyword", detail: "Define a numeric value" }),
           snippetCompletion("linearGradient ${name} ${startX} ${startY} ${endX} ${endY} ${startColor} 0 ${endColor} 1", { label: "linearGradient", type: "keyword", detail: "Define a linear gradient" }),
           snippetCompletion("radialGradient ${name} ${innerX} ${innerY} ${innerRadius} ${outerX} ${outerY} ${outerRadius} ${innerColor} 0 ${outerColor} 1", { label: "radialGradient", type: "keyword", detail: "Define a radial gradient" }),
@@ -2163,7 +2168,28 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
           </button>
         </header>
 
-        <div class="pixel-art-workbench">
+        <div class="pixel-paint-mode-switch" role="group" aria-label="Artwork editing workspace">
+          <button type="button" aria-pressed={!paintMode()} classList={{ active: !paintMode() }} onClick={() => setPaintMode(false)}>Script & shapes</button>
+          <button type="button" aria-pressed={paintMode()} classList={{ active: paintMode() }} onClick={() => {
+            if (moveMode()) finishMoveMode();
+            setPaintMode(true);
+          }}>Pixel paint</button>
+        </div>
+        <Show when={paintMode()}>
+          <PixelPaintEditor source={source()} width={dimensions().width} height={dimensions().height}
+            variables={previewVariables()}
+            onChange={(next) => {
+              if (codeEditor) codeEditor.dispatch({
+                changes: { from: 0, to: codeEditor.state.doc.length, insert: next },
+                annotations: isolateHistory.of("full"),
+              });
+              else { setSource(next); props.onSourceChange?.(next); }
+            }}
+            onUndo={() => { if (codeEditor) undo(codeEditor); }}
+            onRedo={() => { if (codeEditor) redo(codeEditor); }}
+          />
+        </Show>
+        <div class="pixel-art-workbench" style={paintMode() ? { display: "none" } : {}}>
           <section class="pixel-art-code-pane">
             <div class="pixel-art-pane-heading">
               <span><Code2 size={14} /> PixelScript</span>
@@ -2754,6 +2780,17 @@ number bladeX $centerX-$bladeWidth/2`}
 
                 <section>
                   <h4>Shapes</h4>
+                  <ReferenceCommand
+                    syntax="pixels x y width height palette runs"
+                    description="A native pixel layer. Use Pixel paint for brushes, eraser, fill and selections; scripted shapes remain editable."
+                    parameters={[
+                      ["x, y", "Integer layer origin"],
+                      ["width, height", "Grid dimensions, 1–512 pixels"],
+                      ["palette", "Comma-separated hex colors, color aliases or $variables; use - for no colors"],
+                      ["runs", "Row-major index:count pairs; 0 is transparent and palette indices start at 1"],
+                    ]}
+                    example="pixels 0 0 4 2 #ff0000,$primary 0:1,1:3,2:2,0:2"
+                  />
                   <ReferenceCommand
                     syntax="rect x y width height color [alpha] [rotation]"
                     description="Draws a filled rectangle from its top-left corner, optionally rotated around its center."

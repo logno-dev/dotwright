@@ -1,4 +1,6 @@
 import { FillGradient, Texture } from "pixi.js";
+import { decodePixelGrid, type PixelGrid } from "./pixelGrid.js";
+export { decodePixelGrid, encodePixelGrid, type PixelGrid } from "./pixelGrid.js";
 
 export type PixelArtAsset = {
   id: string;
@@ -85,7 +87,7 @@ export const shiftPixelArtSource = (source: string, offsetX: number, offsetY: nu
       coordinateOffsets.set(yIndex, offsetY);
     };
 
-    if (["rect", "circle", "ellipse"].includes(operation)) {
+    if (["rect", "circle", "ellipse", "pixels"].includes(operation)) {
       pair(1, 2);
     } else if (operation === "triangle") {
       pair(1, 2);
@@ -468,6 +470,7 @@ type PixelArtPathSegment =
   | { type: "Z" };
 
 export type PixelArtCommand =
+  | (Omit<PixelGrid, "palette"> & { type: "pixels"; palette: number[] })
   | {
     type: "rect";
     x: number;
@@ -814,6 +817,8 @@ export const parsePixelArt = (
   let width = 0;
   let height = 0;
   const commands: PixelArtCommand[] = [];
+  let pixelCells = 0;
+  let pixelLayers = 0;
   const errors: string[] = [];
   const colors: Record<string, string | number> = {};
   const gradients: Record<string, PixelArtGradient> = {};
@@ -882,6 +887,26 @@ export const parsePixelArt = (
     if (!trimmed) return;
     const parts = tokenize(trimmed);
     const operation = parts[0]?.toLowerCase();
+
+    if (operation === "pixels") {
+      try {
+        const grid = decodePixelGrid(trimmed);
+        pixelCells += grid.cells.length;
+        pixelLayers++;
+        if (pixelCells > 1_048_576 || pixelLayers > 1000) {
+          errors.push(`Line ${lineNumber}: pixel artwork exceeds the 1,048,576-cell or 1,000-layer limit`);
+          return;
+        }
+        const errorCount = errors.length;
+        const palette = grid.palette.map((color) =>
+          parseColor(color, colors, resolvedVariables, lineNumber, errors));
+        if (errors.length !== errorCount) return;
+        pushCommand({ ...grid, type: "pixels", palette });
+      } catch (error) {
+        errors.push(`Line ${lineNumber}: ${error instanceof Error ? error.message : "invalid pixel grid"}`);
+      }
+      return;
+    }
 
     if (operation === "canvas") {
       width = parseNumber(parts[1], resolvedVariables, lineNumber, "canvas width", errors);
@@ -1372,6 +1397,22 @@ type PixiGraphicsLike = {
   once?: (event: "destroyed", callback: () => void) => unknown;
 };
 
+/** Draw horizontal runs without creating a command or offscreen canvas per pixel. */
+const pixelSpans = (
+  grid: Extract<PixelArtCommand, { type: "pixels" }>,
+  visit: (x: number, y: number, width: number, color: number) => void,
+) => {
+  for (let y = 0; y < grid.height; y++) {
+    for (let x = 0; x < grid.width;) {
+      const index = grid.cells[y * grid.width + x];
+      let end = x + 1;
+      while (end < grid.width && grid.cells[y * grid.width + end] === index) end++;
+      if (index) visit(grid.x + x, grid.y + y, end - x, grid.palette[index - 1]);
+      x = end;
+    }
+  }
+};
+
 export const renderPixelArtToPixi = (
   graphics: PixiGraphicsLike,
   source: string,
@@ -1617,6 +1658,12 @@ export const renderPixelArtToPixi = (
         }
       }
       graphics.cut();
+      return;
+    }
+    if (command.type === "pixels") {
+      pixelSpans(command, (x, y, width, color) => {
+        graphics.rect(x, y, width, 1).fill({ color, alpha: 1 });
+      });
       return;
     }
     const alpha = Math.max(0, Math.min(1, command.alpha));
@@ -1949,6 +1996,14 @@ const renderParsedPixelArtToCanvas = (
     layerBeforeLastShape.width = context.canvas.width;
     layerBeforeLastShape.height = context.canvas.height;
     layerBeforeLastShape.getContext("2d")?.drawImage(context.canvas, 0, 0);
+    if (command.type === "pixels") {
+      context.globalAlpha = 1;
+      pixelSpans(command, (x, y, width, color) => {
+        context.fillStyle = `#${color.toString(16).padStart(6, "0")}`;
+        context.fillRect(offsetX + x * scale, offsetY + y * scale, width * scale, scale);
+      });
+      return;
+    }
     context.globalAlpha = Math.max(0, Math.min(1, command.alpha));
     context.fillStyle = canvasPaint(command.color);
     context.strokeStyle = context.fillStyle;
