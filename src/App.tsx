@@ -149,7 +149,7 @@ export default function App() {
                 <article class="file-card">
                   <button class="file-open" onClick={() => setActiveId(file.id)}>
                     <div class="file-preview" aria-hidden="true">
-                      <span>{file.width} × {file.height}</span>
+                      <span>{file.width} × {file.height} · {file.frames?.length ?? 1} frames</span>
                       <FileThumbnail file={file} />
                     </div>
                     <div>

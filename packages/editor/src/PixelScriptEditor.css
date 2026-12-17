@@ -1,3 +1,38 @@
+.dw-timeline, .dw-frame-tools, .dw-frame-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dw-timeline {
+  padding: 8px;
+  background: #191c26;
+  color: #e8dec4;
+  border-bottom: 1px solid #43475b;
+  flex-wrap: wrap;
+  font: 12px/1.3 system-ui, sans-serif;
+}
+.dw-frame-strip { overflow-x: auto; flex: 1 1 180px; }
+.dw-frame-tools { overflow-x: auto; }
+.dw-frame-tools label { display: flex; align-items: center; gap: 4px; }
+.dw-timeline :is(button,input) {
+  background: #282d3d;
+  color: inherit;
+  border: 1px solid #474d63;
+  border-radius: 5px;
+  padding: 6px;
+  min-height: 38px;
+  font: inherit;
+  flex: none;
+}
+.dw-timeline button { cursor: pointer; min-width: 38px; }
+.dw-timeline button:disabled { opacity: .45; }
+.dw-timeline button[aria-pressed=true] { color: #ffdf96; border-color: #d6af69; }
+.dw-timeline input { width: 108px; }
+.dw-timeline input[type=number] { width: 74px; }
+.dw-timeline canvas { display: block; image-rendering: pixelated; object-fit: contain; margin: auto; width: 32px; height: 32px; }
+.dw-frame-preview canvas { width: 60px; height: 60px; }
+.dw-frame-strip button { min-width: 70px; max-width: 124px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pixel-art-editor-page {
   width: 100%;
   height: 100%;

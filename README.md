@@ -13,6 +13,10 @@ Dotwright combines a PixelScript code editor with direct-manipulation drawing to
 - Whole-pixel placement and dimensions
 - Local file library with duplicate and delete actions
 - Native-resolution PNG export
+- Named animation frames, per-frame timing, and loop preview. Add, duplicate,
+  reorder, or remove frames in the timeline. Save locally keeps the whole
+  animation in one file; Export PNG writes the selected frame. Older files
+  open as one frame and the first frame remains the library thumbnail.
 
 ## Development
 

@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 async function setup(page: Page) {
   await page.addInitScript(() => {
+    if (localStorage.getItem("dotwright.files.v1")) return;
     localStorage.setItem("dotwright.files.v1", JSON.stringify([{
       id: "paint-test", name: "Paint test", width: 16, height: 16,
       source: "rect 0 0 1 1 #112233", createdAt: Date.now(), updatedAt: Date.now(),
@@ -24,6 +25,27 @@ async function pixel(page: Page, x: number, y: number) {
   return page.getByLabel("Pixel painting canvas", { exact: true }).evaluate((canvas: HTMLCanvasElement, point) =>
     Array.from(canvas.getContext("2d")!.getImageData(point[0], point[1], 1, 1).data), [x, y]);
 }
+
+test("a legacy file gains independent, timed frames and survives reopening", async ({page}) => {
+  await setup(page);
+  await stroke(page, [2, 2]);
+  await page.getByLabel("Duplicate frame").click();
+  await page.getByLabel("Frame name").fill("Walk");
+  await page.getByLabel("Frame duration in milliseconds").fill("240");
+  await stroke(page, [3, 3]);
+  await page.getByLabel("Move frame earlier").click();
+  await page.getByLabel("Play animation").click();
+  await page.getByLabel("Pause animation").click();
+  await page.getByText("Save locally", {exact:true}).click();
+  await page.reload();
+  await page.getByRole("button", {name:"Edit",exact:true}).click();
+  await expect(page.getByLabel("Frame name")).toHaveValue("Walk");
+  await expect(page.getByLabel("Frame duration in milliseconds")).toHaveValue("240");
+  expect(await pixel(page, 3, 3)).toEqual([126,156,216,255]);
+  await page.getByRole("button", {name:"Frame 1",exact:true}).click();
+  expect(await pixel(page, 3, 3)).toEqual([0,0,0,0]);
+  expect(await pixel(page, 2, 2)).toEqual([126,156,216,255]);
+});
 
 test("painting is continuous, undoable per stroke, and retains scripted artwork", async ({ page }) => {
   const errors: string[] = [];

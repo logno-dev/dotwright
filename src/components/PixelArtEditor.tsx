@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import { Download, Save, X } from "lucide-solid";
-import { PixelScriptEditor } from "dotwright-editor";
+import { FrameEditor, type ArtworkFrame } from "dotwright-editor";
 import "dotwright-editor/styles.css";
 import {
   parsePixelArt,
@@ -20,7 +20,11 @@ export default function PixelArtEditor(props: PixelArtEditorProps) {
   const [name, setName] = createSignal(props.file.name);
   const [width, setWidth] = createSignal(props.file.width);
   const [height, setHeight] = createSignal(props.file.height);
-  const [source, setSource] = createSignal(stripPixelArtCanvasCommand(props.file.source));
+  const [frames, setFrames] = createSignal<ArtworkFrame[]>(props.file.frames?.length ? props.file.frames : [{
+    id: crypto.randomUUID(), name: "Frame 1", duration: 150, source: stripPixelArtCanvasCommand(props.file.source),
+  }]);
+  const [index, setIndex] = createSignal(0);
+  const source = () => frames()[index()].source;
   const [message, setMessage] = createSignal<string | null>(null);
   const dimensions = createMemo(() => ({
     width: Math.max(1, Math.min(2048, Math.round(width()))),
@@ -36,8 +40,9 @@ export default function PixelArtEditor(props: PixelArtEditorProps) {
       setMessage("Give this file a name before saving.");
       return;
     }
-    if (parsed().errors.length > 0) {
-      setMessage("Fix PixelScript errors before saving.");
+    const invalid = frames().find(frame => parsePixelArt(pixelArtSourceWithCanvas(frame.source, dimensions().width, dimensions().height)).errors.length);
+    if (invalid) {
+      setMessage(`Fix PixelScript errors in ${invalid.name} before saving.`);
       return;
     }
     props.onSave({
@@ -45,7 +50,8 @@ export default function PixelArtEditor(props: PixelArtEditorProps) {
       name: name().trim(),
       width: dimensions().width,
       height: dimensions().height,
-      source: source(),
+      source: frames()[0].source,
+      frames: frames(),
       createdAt: props.file.createdAt,
       updatedAt: Date.now(),
     });
@@ -113,11 +119,13 @@ export default function PixelArtEditor(props: PixelArtEditorProps) {
         <span>Saved locally in this browser</span>
       </div>
 
-      <PixelScriptEditor
-        source={source()}
+      <FrameEditor
+        frames={frames()}
+        index={index()}
+        onSelect={setIndex}
+        onChange={next => { setFrames(next); setMessage(null); }}
         width={dimensions().width}
         height={dimensions().height}
-        onSourceChange={setSource}
       />
 
       <Show when={message()}>
