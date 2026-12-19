@@ -26,6 +26,23 @@ async function pixel(page: Page, x: number, y: number) {
     Array.from(canvas.getContext("2d")!.getImageData(point[0], point[1], 1, 1).data), [x, y]);
 }
 
+test("opacity bakes each visible color once per stroke and skips empty space", async ({ page }) => {
+  await setup(page);
+  await stroke(page, [1, 0]);
+  await page.getByLabel("Paint color or runtime variable").fill("#000000");
+  await page.getByLabel("Paint opacity").fill("50");
+  await stroke(page, [0, 0], [2, 0]);
+  expect(await pixel(page, 0, 0)).toEqual([9, 17, 26, 255]);
+  expect(await pixel(page, 1, 0)).toEqual([63, 78, 108, 255]);
+  expect(await pixel(page, 2, 0)).toEqual([0, 0, 0, 0]);
+  await stroke(page, [1, 0]);
+  expect(await pixel(page, 1, 0)).toEqual([32, 39, 54, 255]);
+  await page.getByLabel("Undo paint stroke").click();
+  expect(await pixel(page, 1, 0)).toEqual([63, 78, 108, 255]);
+  await page.getByLabel("Add frame").click();
+  await expect(page.getByLabel("Paint opacity")).toHaveValue("50");
+});
+
 test("a legacy file gains independent, timed frames and survives reopening", async ({page}) => {
   await setup(page);
   await stroke(page, [2, 2]);
@@ -45,6 +62,38 @@ test("a legacy file gains independent, timed frames and survives reopening", asy
   await page.getByRole("button", {name:"Frame 1",exact:true}).click();
   expect(await pixel(page, 3, 3)).toEqual([0,0,0,0]);
   expect(await pixel(page, 2, 2)).toEqual([126,156,216,255]);
+});
+
+test("paint settings follow the timeline while pixels stay on their frame", async ({page}) => {
+  await setup(page);
+  await stroke(page, [1, 1]);
+  const color = page.getByLabel("Paint color or runtime variable");
+  const size = page.getByLabel("Brush size");
+  await color.fill("#fc12b5");
+  await size.fill("5");
+  await page.getByLabel("Round").check();
+  await page.getByLabel("Filled shapes").check();
+  await page.getByLabel("Grid", { exact: true }).uncheck();
+  const zoom = page.getByRole("toolbar", { name: "Pixel painting tools" }).getByRole("combobox");
+  await zoom.selectOption("12");
+  await page.getByLabel("Ellipse", { exact: true }).click();
+  await page.getByLabel("Add frame").click();
+  await expect(color).toHaveValue("#fc12b5");
+  await expect(size).toHaveValue("5");
+  await expect(page.getByLabel("Round")).toBeChecked();
+  await expect(page.getByLabel("Filled shapes")).toBeChecked();
+  await expect(page.getByLabel("Grid", { exact: true })).not.toBeChecked();
+  await expect(zoom).toHaveValue("12");
+  await expect(page.getByLabel("Ellipse", { exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("Brush", { exact: true }).click();
+  await page.getByLabel("Pixel painting canvas").click({ position: { x: 102, y: 102 } });
+  expect(await pixel(page, 6, 8)).toEqual([252, 18, 181, 255]);
+  await page.getByRole("button", { name: "Frame 1", exact: true }).click();
+  expect(await pixel(page, 6, 8)).toEqual([0, 0, 0, 0]);
+  await page.getByRole("button", { name: "Script & shapes" }).click();
+  await page.getByRole("button", { name: "Pixel paint", exact: true }).click();
+  await expect(color).toHaveValue("#fc12b5");
+  await expect(size).toHaveValue("5");
 });
 
 test("painting is continuous, undoable per stroke, and retains scripted artwork", async ({ page }) => {
@@ -84,8 +133,14 @@ test("fill, shapes, palette sampling, selection move and cancellation work", asy
   await expect(page.getByLabel("Paint color or runtime variable")).toHaveValue("#00ff00");
   await page.getByRole("button", { name: "Select", exact: true }).click();
   await stroke(page, [2, 2], [4, 4]);
+  const marquee = page.locator(".pixel-paint-selection");
+  await expect(marquee).toHaveCSS("width", "24px");
+  await expect(marquee).toHaveCSS("left", "16px");
   await page.getByRole("button", { name: "Move selection", exact: true }).click();
   await stroke(page, [3, 3], [8, 8]);
+  await expect(marquee).toHaveCSS("left", "56px");
+  await page.getByRole("button", { name: "Deselect" }).click();
+  await expect(marquee).toHaveCount(0);
   expect(await pixel(page, 8, 8)).toEqual([0, 255, 0, 255]);
   expect(await pixel(page, 3, 3)).toEqual([0, 0, 0, 0]);
   await page.getByRole("button", { name: "Brush", exact: true }).click();

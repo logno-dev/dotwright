@@ -8,6 +8,26 @@ import {
 type Point = { x: number; y: number };
 type Box = { x: number; y: number; width: number; height: number };
 type Tool = "brush" | "eraser" | "fill" | "picker" | "line" | "rect" | "ellipse" | "select" | "move" | "pan";
+
+/** Share one instance across related canvases. Pixel data and gestures stay local. */
+export function createPaintSettings(options: {
+  /** Transform the display copy only. Edits and saves use the original source. */
+  previewSource?: (source: string) => string;
+} = {}) {
+  return {
+    ...options,
+    tool: createSignal<Tool>("brush"),
+    color: createSignal("#7e9cd8"),
+    opacity: createSignal(100),
+    size: createSignal(1),
+    round: createSignal(false),
+    filled: createSignal(false),
+    zoom: createSignal(8),
+    gridVisible: createSignal(true),
+  };
+}
+export type PaintSettings = ReturnType<typeof createPaintSettings>;
+
 const tools = [
   { id: "brush", label: "Brush", icon: Brush }, { id: "eraser", label: "Eraser", icon: Eraser },
   { id: "fill", label: "Fill", icon: PaintBucket }, { id: "picker", label: "Eyedropper", icon: Pipette },
@@ -22,16 +42,16 @@ const boxBetween = (a: Point, b: Point): Box => ({
 });
 
 export default function PixelPaintEditor(props: {
+  settings: PaintSettings;
   source: string; width: number; height: number; variables?: PixelArtVariables;
   onChange: (source: string) => void; onUndo: () => void; onRedo: () => void;
 }) {
-  const [tool, setTool] = createSignal<Tool>("brush");
-  const [color, setColor] = createSignal("#7e9cd8");
-  const [size, setSize] = createSignal(1);
-  const [round, setRound] = createSignal(false);
-  const [filled, setFilled] = createSignal(false);
-  const [zoom, setZoom] = createSignal(8);
-  const [gridVisible, setGridVisible] = createSignal(true);
+  const {
+    tool: [tool, setTool], color: [color, setColor], size: [size, setSize],
+    opacity: [opacity, setOpacity],
+    round: [round, setRound], filled: [filled, setFilled], zoom: [zoom, setZoom],
+    gridVisible: [gridVisible, setGridVisible],
+  } = props.settings;
   const [draft, setDraft] = createSignal<PixelGrid | null>(null);
   const [selection, setSelection] = createSignal<Box | null>(null);
   const [message, setMessage] = createSignal("");
@@ -40,6 +60,7 @@ export default function PixelPaintEditor(props: {
   let gesture: {
     id: number; start: Point; last: Point; baseline: PixelGrid; source: string;
     line: number; tool: Tool; selection: Box | null; scroll: Point; client: Point;
+    blend?: (x: number, y: number) => string | undefined;
   } | null = null;
 
   const layer = createMemo(() => {
@@ -65,8 +86,7 @@ export default function PixelPaintEditor(props: {
     }
     return lines.join("\n");
   };
-  const paintIndex = (grid: PixelGrid) => {
-    const value = color().trim();
+  const paintIndex = (grid: PixelGrid, value = color().trim()) => {
     if (!/^(?:#[\da-f]{6}|\$?[A-Za-z_]\w*)$/i.test(value)) throw new Error("Choose a hex color, named color or $variable.");
     let index = grid.palette.indexOf(value);
     if (index < 0) {
@@ -75,12 +95,35 @@ export default function PixelPaintEditor(props: {
     }
     return index + 1;
   };
+  // Freeze the rendered colors once, including scripted artwork and variables.
+  // Overlapping brush stamps then have the same strength as a single dab.
+  const startBlend = () => {
+    const ink = swatchColor(color().trim());
+    if (ink === "transparent") throw new Error("Choose a valid paint color.");
+    const rgb = [1, 3, 5].map(i => parseInt(ink.slice(i, i + 2), 16));
+    const strength = opacity() / 100;
+    const { data, width, height } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+    return (x: number, y: number) => {
+      const offset = (y * width + x) * 4;
+      if (x < 0 || y < 0 || x >= width || y >= height || !data[offset + 3]) return;
+      return "#" + rgb.map((channel, i) => {
+        const base = data[offset + i];
+        return Math.round(base + (channel - base) * strength).toString(16).padStart(2, "0");
+      }).join("");
+    };
+  };
   const write = (grid: PixelGrid, x: number, y: number, index: number) => {
     const selected = selection();
     if (x < 0 || y < 0 || x >= grid.width || y >= grid.height) return;
     if (selected && (x < selected.x || y < selected.y ||
       x >= selected.x + selected.width || y >= selected.y + selected.height)) return;
+    if (gesture?.blend) {
+      const mixed = gesture.blend(x + grid.x, y + grid.y);
+      if (!mixed) return;
+      index = paintIndex(grid, mixed);
+    }
     grid.cells[y * grid.width + x] = index;
+    return true;
   };
   const stamp = (grid: PixelGrid, point: Point, index: number) => {
     const diameter = size();
@@ -119,7 +162,7 @@ export default function PixelPaintEditor(props: {
       return;
     }
     const point = pointAt(event, gesture.baseline);
-    if (gesture.tool === "select") {
+    if (gesture.tool === "select" || (gesture.tool === "move" && !gesture.selection)) {
       setSelection(boxBetween(gesture.start, point));
       return;
     }
@@ -127,16 +170,18 @@ export default function PixelPaintEditor(props: {
     if (gesture.tool === "move") {
       const selected = gesture.selection;
       if (!selected) return;
-      const dx = point.x - gesture.start.x, dy = point.y - gesture.start.y;
+      const dx = Math.max(-selected.x, Math.min(grid.width - selected.width - selected.x, point.x - gesture.start.x));
+      const dy = Math.max(-selected.y, Math.min(grid.height - selected.height - selected.y, point.y - gesture.start.y));
+      setSelection({ ...selected, x: selected.x + dx, y: selected.y + dy });
       for (let y = 0; y < selected.height; y++) for (let x = 0; x < selected.width; x++)
         grid.cells[(selected.y + y) * grid.width + selected.x + x] = 0;
       for (let y = 0; y < selected.height; y++) for (let x = 0; x < selected.width; x++) {
         const tx = selected.x + x + dx, ty = selected.y + y + dy;
-        if (tx >= 0 && ty >= 0 && tx < grid.width && ty < grid.height)
-          grid.cells[ty * grid.width + tx] = gesture.baseline.cells[(selected.y + y) * grid.width + selected.x + x];
+        const pixel = gesture.baseline.cells[(selected.y + y) * grid.width + selected.x + x];
+        if (pixel) grid.cells[ty * grid.width + tx] = pixel;
       }
     } else {
-      const index = gesture.tool === "eraser" ? 0 : paintIndex(grid);
+      const index = gesture.tool === "eraser" || gesture.blend ? 0 : paintIndex(grid);
       if (["brush", "eraser", "line"].includes(gesture.tool)) {
         line(gesture.tool === "line" ? gesture.start : gesture.last, point, (p) => stamp(grid, p, index));
       } else if (gesture.tool === "rect" || gesture.tool === "ellipse") {
@@ -156,14 +201,18 @@ export default function PixelPaintEditor(props: {
     gesture.last = point;
     setDraft(grid);
   };
-  const cancel = () => { gesture = null; setDraft(null); };
+  const cancel = () => {
+    if (gesture) setSelection(gesture.selection);
+    gesture = null;
+    setDraft(null);
+  };
   const down = (event: PointerEvent & { currentTarget: HTMLCanvasElement }) => {
     if (event.button !== 0 && event.button !== 1) return;
     const baseline = layer().grid;
     if (!baseline || gesture) return;
     setMessage("");
     event.preventDefault();
-    event.currentTarget.focus();
+    event.currentTarget.focus({ preventScroll: true });
     const point = pointAt(event, baseline);
     if (tool() === "picker") {
       const index = baseline.cells[point.y * baseline.width + point.x];
@@ -177,8 +226,12 @@ export default function PixelPaintEditor(props: {
       client: { x: event.clientX, y: event.clientY } };
     event.currentTarget.setPointerCapture(event.pointerId);
     try {
+      if (opacity() < 100 && ["brush", "line", "rect", "ellipse", "fill"].includes(gesture.tool)) {
+        if (!opacity()) return cancel();
+        gesture.blend = startBlend();
+      }
       if (gesture.tool === "fill") {
-        const grid = clone(baseline), index = paintIndex(grid);
+        const grid = clone(baseline), index = gesture.blend ? 0 : paintIndex(grid);
         const original = grid.cells[point.y * grid.width + point.x];
         const queue = [point.y * grid.width + point.x], visited = new Set<number>();
         while (queue.length) {
@@ -186,9 +239,7 @@ export default function PixelPaintEditor(props: {
           if (visited.has(position) || grid.cells[position] !== original) continue;
           visited.add(position);
           const x = position % grid.width, y = Math.floor(position / grid.width);
-          const before = grid.cells[position];
-          write(grid, x, y, index);
-          if (grid.cells[position] === before && before !== index) continue;
+          if (!write(grid, x, y, index)) continue;
           if (x > 0) queue.push(position - 1);
           if (x + 1 < grid.width) queue.push(position + 1);
           if (y > 0) queue.push(position - grid.width);
@@ -204,11 +255,13 @@ export default function PixelPaintEditor(props: {
     try {
       if (!["fill", "picker"].includes(active.tool)) update(event);
       const result = draft();
-      if (result && props.source === active.source) {
+      if (result && props.source === active.source &&
+          (!active.blend || result.cells.some((cell, i) => cell !== active.baseline.cells[i]))) {
         const next = sourceWithGrid(result, active.source, active.line);
+        gesture = null;
         if (next !== props.source) props.onChange(next);
-        if (active.tool === "move") setSelection(null);
       }
+      gesture = null;
     } catch (error) { setMessage(String(error)); }
     cancel();
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
@@ -221,15 +274,8 @@ export default function PixelPaintEditor(props: {
     if (!canvas) return;
     canvas.width = props.width;
     canvas.height = props.height;
-    renderPixelArtToCanvas(canvas.getContext("2d")!, pixelArtSourceWithCanvas(source, props.width, props.height), props.variables, { allowPartial: true });
-    const selected = selection();
-    const context = canvas.getContext("2d");
-    if (selected && context && grid) {
-      context.strokeStyle = "#ffffff";
-      context.lineWidth = 1 / zoom();
-      context.setLineDash([2 / zoom(), 2 / zoom()]);
-      context.strokeRect(selected.x + grid.x, selected.y + grid.y, selected.width, selected.height);
-    }
+    const preview = props.settings.previewSource?.(source) ?? source;
+    renderPixelArtToCanvas(canvas.getContext("2d")!, pixelArtSourceWithCanvas(preview, props.width, props.height), props.variables, { allowPartial: true });
   });
   const swatchColor = (token: string) => {
     const definitions = props.source.split(/\r?\n/).filter((line) => /^\s*color\s/.test(line)).join("\n");
@@ -262,6 +308,10 @@ export default function PixelPaintEditor(props: {
       <button type="button" title="Redo" aria-label="Redo paint stroke" onClick={() => { cancel(); props.onRedo(); }}><Redo2 size={16} /></button>
       <label>Color <input type="color" value={/^#[\da-f]{6}$/i.test(color()) ? color() : "#7e9cd8"} onInput={(event) => setColor(event.currentTarget.value)} /></label>
       <input aria-label="Paint color or runtime variable" value={color()} onInput={(event) => setColor(event.currentTarget.value)} />
+      <label title="Blend once per stroke into opaque colors. Transparent gaps stay clear.">
+        Opacity <input aria-label="Paint opacity" type="range" min="0" max="100" value={opacity()}
+          onInput={(event) => setOpacity(event.currentTarget.valueAsNumber)} /> {opacity()}%
+      </label>
       <label>Brush <input aria-label="Brush size" type="number" min="1" max="32" value={size()}
         onInput={(event) => setSize(Math.max(1, Math.min(32, Number(event.currentTarget.value) || 1)))} /></label>
       <label><input type="checkbox" checked={round()} onChange={(event) => setRound(event.currentTarget.checked)} />Round</label>
@@ -295,6 +345,15 @@ export default function PixelPaintEditor(props: {
             try { update(event); } catch (error) { setMessage(String(error)); cancel(); }
           }} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={cancel} />
         <Show when={gridVisible() && zoom() >= 4}><div class="pixel-paint-grid" /></Show>
+        <Show when={selection()}>{box =>
+          <div class="pixel-paint-selection" aria-hidden="true" style={{
+            position: "absolute", "pointer-events": "none", "box-sizing": "border-box",
+            border: "1px dashed white", outline: "1px solid black",
+            left: `${(box().x + (layer().grid?.x ?? 0)) * zoom()}px`,
+            top: `${(box().y + (layer().grid?.y ?? 0)) * zoom()}px`,
+            width: `${box().width * zoom()}px`, height: `${box().height * zoom()}px`,
+          }} />
+        }</Show>
       </div>
     </div>
   </section>;

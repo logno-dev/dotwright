@@ -24,7 +24,7 @@ import {
 import type { Compartment } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { undo, redo, isolateHistory } from "@codemirror/commands";
-import PixelPaintEditor from "./PixelPaintEditor";
+import PixelPaintEditor, { createPaintSettings, type PaintSettings } from "./PixelPaintEditor";
 import "./PixelScriptEditor.css";
 import {
   parsePixelArt,
@@ -68,6 +68,7 @@ type PathNode = {
 };
 
 export type PixelScriptEditorProps = {
+  paintSettings?: PaintSettings;
   source: string;
   width: number;
   height: number;
@@ -81,6 +82,7 @@ export type PixelScriptEditorProps = {
 };
 
 export default function PixelScriptEditor(props: PixelScriptEditorProps) {
+  const paintSettings = props.paintSettings ?? createPaintSettings();
   const [source, setSource] = createSignal(
     props.source ? stripPixelArtCanvasCommand(props.source) : STARTER_SOURCE,
   );
@@ -877,7 +879,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     if (!context) return;
     renderPixelArtToCanvas(
       context,
-      composedSource(),
+      paintSettings.previewSource?.(composedSource()) ?? composedSource(),
       previewVariables(),
       { allowPartial: true },
     );
@@ -2176,7 +2178,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
           }}>Pixel paint</button>
         </div>
         <Show when={paintMode()}>
-          <PixelPaintEditor source={source()} width={dimensions().width} height={dimensions().height}
+          <PixelPaintEditor settings={paintSettings} source={source()} width={dimensions().width} height={dimensions().height}
             variables={previewVariables()}
             onChange={(next) => {
               if (codeEditor) codeEditor.dispatch({

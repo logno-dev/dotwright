@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, Index, onCleanup, Show } from "solid-j
 import { ArrowLeft, ArrowRight, Copy, Pause, Play, Plus, Trash2 } from "lucide-solid";
 import { encodePixelGrid, pixelArtSourceWithCanvas, renderPixelArtToCanvas, type PixelArtVariables } from "dotwright-pixelscript";
 import PixelScriptEditor from "./PixelScriptEditor";
+import { createPaintSettings, type PaintSettings } from "./PixelPaintEditor";
 
 export type ArtworkFrame = {
   id: string;
@@ -12,6 +13,7 @@ export type ArtworkFrame = {
 };
 
 export type FrameEditorProps = {
+  paintSettings?: PaintSettings;
   width: number;
   height: number;
   frames: ArtworkFrame[];
@@ -24,6 +26,7 @@ export type FrameEditorProps = {
 };
 
 export default function FrameEditor(props: FrameEditorProps) {
+  const paintSettings = props.paintSettings ?? createPaintSettings();
   const selected = () => props.frames[props.index];
   const [playing, setPlaying] = createSignal(false);
   const [step, setStep] = createSignal(0);
@@ -40,8 +43,9 @@ export default function FrameEditor(props: FrameEditorProps) {
     createEffect(() => {
       canvas.width = props.width;
       canvas.height = props.height;
+      const preview = paintSettings.previewSource?.(p.frame.source) ?? p.frame.source;
       renderPixelArtToCanvas(canvas.getContext("2d")!,
-        pixelArtSourceWithCanvas(p.frame.source, props.width, props.height), p.frame.variables ?? {}, { allowPartial: true });
+        pixelArtSourceWithCanvas(preview, props.width, props.height), p.frame.variables ?? {}, { allowPartial: true });
     });
     return <canvas ref={canvas} aria-hidden="true" />;
   }
@@ -100,7 +104,7 @@ export default function FrameEditor(props: FrameEditorProps) {
       </Show>
     </section>
     <For each={[selected().id]}>{id =>
-      <PixelScriptEditor source={selected().source} width={props.width} height={props.height}
+      <PixelScriptEditor paintSettings={paintSettings} source={selected().source} width={props.width} height={props.height}
         variables={selected().variables} onSourceChange={source => update(id, { source })} />
     }</For>
   </>;
