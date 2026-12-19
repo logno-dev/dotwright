@@ -21,6 +21,11 @@ The host application owns persistence, metadata, runtime variables, and publishi
 
 ## Pixel paint
 
+Use `createPaintSettings({ alphaMode: () => true })` to replace **Opacity**
+with **Pixel alpha**. The brush sets each pixel's own alpha, including over
+transparent space. A 30% `$glow` stroke stores `$glow@30`. Use the eraser
+for fully transparent cells. Picking, moving and copying preserve the alpha.
+
 Use **Opacity** below 100% to shade or highlight existing artwork. Brush, line,
 shape and fill tools blend against the visible colors at stroke start and store
 opaque RGB pixels. Empty pixels stay clear. Lift and paint again to build up

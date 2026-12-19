@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { Brush, Eraser, PaintBucket, Pipette, Minus, Square, Circle, Scan, Move, Hand, Undo2, Redo2, Copy, ClipboardPaste } from "lucide-solid";
 import {
-  decodePixelGrid, encodePixelGrid, parsePixelArt, pixelArtSourceWithCanvas,
+  decodePixelGrid, encodePixelGrid, parsePixelArt, pixelArtSourceWithCanvas, pixelInk,
   renderPixelArtToCanvas, type PixelGrid, type PixelArtVariables,
 } from "dotwright-pixelscript";
 
@@ -13,12 +13,15 @@ type Tool = "brush" | "eraser" | "fill" | "picker" | "line" | "rect" | "ellipse"
 export function createPaintSettings(options: {
   /** Transform the display copy only. Edits and saves use the original source. */
   previewSource?: (source: string) => string;
+  /** Store opacity in each painted pixel instead of shading the visible RGB. */
+  alphaMode?: () => boolean;
 } = {}) {
   return {
     ...options,
     tool: createSignal<Tool>("brush"),
     color: createSignal("#7e9cd8"),
     opacity: createSignal(100),
+    pixelAlpha: createSignal(100),
     size: createSignal(1),
     round: createSignal(false),
     filled: createSignal(false),
@@ -51,6 +54,7 @@ export default function PixelPaintEditor(props: {
   const {
     tool: [tool, setTool], color: [color, setColor], size: [size, setSize],
     opacity: [opacity, setOpacity],
+    pixelAlpha: [pixelAlpha, setPixelAlpha],
     round: [round, setRound], filled: [filled, setFilled], zoom: [zoom, setZoom],
     gridVisible: [gridVisible, setGridVisible],
     clipboard: [clipboard, setClipboard],
@@ -92,8 +96,15 @@ export default function PixelPaintEditor(props: {
     }
     return lines.join("\n");
   };
-  const paintIndex = (grid: PixelGrid, value = color().trim()) => {
-    if (!/^(?:#[\da-f]{6}|\$?[A-Za-z_]\w*)$/i.test(value)) throw new Error("Choose a hex color, named color or $variable.");
+  const alphaMode = () => props.settings.alphaMode?.() ?? false;
+  const brushToken = () => color().trim() + (alphaMode() && pixelAlpha() < 100 ? `@${pixelAlpha()}` : "");
+  function sample(token: string) {
+    const ink = pixelInk(token);
+    setColor(ink.color);
+    if (alphaMode()) setPixelAlpha(Math.round(ink.alpha * 100));
+  }
+  const paintIndex = (grid: PixelGrid, value = brushToken()) => {
+    if (!/^(?:#[\da-f]{6}|\$?[A-Za-z_]\w*)(?:@(?:[1-9]\d?|100))?$/i.test(value)) throw new Error("Choose a hex color, named color or $variable.");
     let index = grid.palette.indexOf(value);
     if (index < 0) {
       if (grid.palette.length >= 256) throw new Error("The layer palette is full (256 colors).");
@@ -274,7 +285,7 @@ export default function PixelPaintEditor(props: {
     if (event.button !== 1 && tool() !== "move" && tool() !== "pan" && tool() !== "picker") pasted = undefined;
     if (tool() === "picker") {
       const index = baseline.cells[point.y * baseline.width + point.x];
-      if (index) setColor(baseline.palette[index - 1]);
+      if (index) sample(baseline.palette[index - 1]);
       else setMessage("Transparent pixel. Use the eraser to paint transparency.");
       return;
     }
@@ -284,7 +295,7 @@ export default function PixelPaintEditor(props: {
       client: { x: event.clientX, y: event.clientY } };
     event.currentTarget.setPointerCapture(event.pointerId);
     try {
-      if (opacity() < 100 && ["brush", "line", "rect", "ellipse", "fill"].includes(gesture.tool)) {
+      if (!alphaMode() && opacity() < 100 && ["brush", "line", "rect", "ellipse", "fill"].includes(gesture.tool)) {
         if (!opacity()) return cancel();
         gesture.blend = startBlend();
       }
@@ -341,7 +352,7 @@ export default function PixelPaintEditor(props: {
   });
   const swatchColor = (token: string) => {
     const definitions = props.source.split(/\r?\n/).filter((line) => /^\s*color\s/.test(line)).join("\n");
-    const parsed = parsePixelArt(`canvas 1 1\n${definitions}\nrect 0 0 1 1 ${token}`, props.variables);
+    const parsed = parsePixelArt(`canvas 1 1\n${definitions}\nrect 0 0 1 1 ${pixelInk(token).color}`, props.variables);
     const command = parsed.commands[0];
     return command && "color" in command && typeof command.color === "number"
       ? `#${command.color.toString(16).padStart(6, "0")}` : "transparent";
@@ -378,10 +389,15 @@ export default function PixelPaintEditor(props: {
       <button type="button" title="Paste selection (Ctrl/Cmd+V)" aria-label="Paste selection" disabled={!clipboard()} onClick={pasteSelection}><ClipboardPaste size={16} /></button>
       <label>Color <input type="color" value={/^#[\da-f]{6}$/i.test(color()) ? color() : "#7e9cd8"} onInput={(event) => setColor(event.currentTarget.value)} /></label>
       <input aria-label="Paint color or runtime variable" value={color()} onInput={(event) => setColor(event.currentTarget.value)} />
-      <label title="Blend once per stroke into opaque colors. Transparent gaps stay clear.">
+      <Show when={alphaMode()} fallback={<label title="Blend once per stroke into opaque colors. Transparent gaps stay clear.">
         Opacity <input aria-label="Paint opacity" type="range" min="0" max="100" value={opacity()}
           onInput={(event) => setOpacity(event.currentTarget.valueAsNumber)} /> {opacity()}%
-      </label>
+      </label>}>
+        <label title="Set the opacity of each new pixel, including on empty space. Erase for fully transparent pixels.">
+          Pixel alpha <input aria-label="Pixel alpha" type="range" min="1" max="100" value={pixelAlpha()}
+            onInput={event => setPixelAlpha(event.currentTarget.valueAsNumber)} /> {pixelAlpha()}%
+        </label>
+      </Show>
       <label>Brush <input aria-label="Brush size" type="number" min="1" max="32" value={size()}
         onInput={(event) => setSize(Math.max(1, Math.min(32, Number(event.currentTarget.value) || 1)))} /></label>
       <label><input type="checkbox" checked={round()} onChange={(event) => setRound(event.currentTarget.checked)} />Round</label>
@@ -394,8 +410,8 @@ export default function PixelPaintEditor(props: {
     </div>
     <div class="pixel-paint-palette" aria-label="Layer palette">
       <For each={layer().grid?.palette || []}>{(token) => <button type="button" title={token} aria-label={`Paint with ${token}`}
-        classList={{ active: color() === token }} style={{ "background-color": swatchColor(token) }}
-        onClick={() => setColor(token)} />}</For>
+        classList={{ active: brushToken() === token }} style={{ "background-color": swatchColor(token), opacity: pixelInk(token).alpha }}
+        onClick={() => sample(token)} />}</For>
       <For each={Object.entries(props.variables || {}).filter(([, value]) => typeof value === "string" && /^#[\da-f]{6}$/i.test(value))}>
         {([name, value]) => <button type="button" title={`$${name}`} aria-label={`Paint with $${name}`}
           classList={{ active: color() === `$${name}` }} style={{ "background-color": String(value) }}

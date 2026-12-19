@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import { Download, Save, X } from "lucide-solid";
-import { FrameEditor, type ArtworkFrame } from "dotwright-editor";
+import { createPaintSettings, FrameEditor, type ArtworkFrame } from "dotwright-editor";
 import "dotwright-editor/styles.css";
 import {
   parsePixelArt,
@@ -24,6 +24,8 @@ export default function PixelArtEditor(props: PixelArtEditorProps) {
     id: crypto.randomUUID(), name: "Frame 1", duration: 150, source: stripPixelArtCanvasCommand(props.file.source),
   }]);
   const [index, setIndex] = createSignal(0);
+  const [alphaMode, setAlphaMode] = createSignal(false);
+  const paintSettings = createPaintSettings({ alphaMode });
   const source = () => frames()[index()].source;
   const [message, setMessage] = createSignal<string | null>(null);
   const dimensions = createMemo(() => ({
@@ -116,10 +118,14 @@ export default function PixelArtEditor(props: PixelArtEditorProps) {
             onInput={(event) => setHeight(Math.max(1, Math.round(Number(event.currentTarget.value) || 1)))}
           />
         </label>
-        <span>Saved locally in this browser</span>
+        <span>
+          <label><input type="checkbox" checked={alphaMode()} onChange={e => setAlphaMode(e.currentTarget.checked)} />Paint with alpha</label>
+          Saved locally in this browser
+        </span>
       </div>
 
       <FrameEditor
+        paintSettings={paintSettings}
         frames={frames()}
         index={index()}
         onSelect={setIndex}

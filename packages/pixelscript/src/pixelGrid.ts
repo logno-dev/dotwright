@@ -8,6 +8,12 @@ export type PixelGrid = {
   cells: number[];
 };
 
+/** Palette tokens carry opacity through selection, movement and palette remapping. */
+export function pixelInk(token: string) {
+  const [color, percent] = token.split("@");
+  return { color, alpha: percent === undefined ? 1 : Number(percent) / 100 };
+}
+
 export function decodePixelGrid(line: string): PixelGrid {
   const [op, sx, sy, sw, sh, colors, data, ...extra] = line.trim().split(/\s+/);
   const [x, y, width, height] = [sx, sy, sw, sh].map(Number);
@@ -17,8 +23,8 @@ export function decodePixelGrid(line: string): PixelGrid {
     throw new Error("pixels requires integer x y, width height (1–512), palette and runs");
   }
   const palette = colors === "-" ? [] : colors.split(",");
-  if (palette.length > 256 || palette.some((color) => !/^(?:#[\da-f]{6}|\$?[A-Za-z_]\w*)$/i.test(color))) {
-    throw new Error("pixel palette requires up to 256 hex colors, color names or $variables");
+  if (palette.length > 256 || palette.some((color) => !/^(?:#[\da-f]{6}|\$?[A-Za-z_]\w*)(?:@(?:[1-9]\d?|100))?$/i.test(color))) {
+    throw new Error("pixel palette requires up to 256 colors or $variables with optional @1–100 opacity");
   }
   const cells: number[] = [];
   for (const run of data.split(",")) {

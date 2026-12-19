@@ -128,7 +128,13 @@ button.danger { color: var(--accent-red); }
   text-transform: uppercase;
 }
 
-.dotwright-document-metadata input {
+.dotwright-document-metadata > span label {
+  display: flex;
+  align-items: center;
+  margin-bottom: 0.35rem;
+}
+
+.dotwright-document-metadata input:not([type="checkbox"]) {
   min-height: 36px;
   padding: 0.45rem 0.55rem;
   border: 1px solid var(--bg-highlight);

@@ -1,6 +1,6 @@
 import { FillGradient, Texture } from "pixi.js";
-import { decodePixelGrid, type PixelGrid } from "./pixelGrid.js";
-export { decodePixelGrid, encodePixelGrid, type PixelGrid } from "./pixelGrid.js";
+import { decodePixelGrid, pixelInk, type PixelGrid } from "./pixelGrid.js";
+export { decodePixelGrid, encodePixelGrid, pixelInk, type PixelGrid } from "./pixelGrid.js";
 
 export type PixelArtAsset = {
   id: string;
@@ -470,7 +470,7 @@ type PixelArtPathSegment =
   | { type: "Z" };
 
 export type PixelArtCommand =
-  | (Omit<PixelGrid, "palette"> & { type: "pixels"; palette: number[] })
+  | (Omit<PixelGrid, "palette"> & { type: "pixels"; palette: number[]; alphas?: number[] })
   | {
     type: "rect";
     x: number;
@@ -898,10 +898,11 @@ export const parsePixelArt = (
           return;
         }
         const errorCount = errors.length;
-        const palette = grid.palette.map((color) =>
+        const inks = grid.palette.map(pixelInk);
+        const palette = inks.map(({ color }) =>
           parseColor(color, colors, resolvedVariables, lineNumber, errors));
         if (errors.length !== errorCount) return;
-        pushCommand({ ...grid, type: "pixels", palette });
+        pushCommand({ ...grid, type: "pixels", palette, alphas: inks.map(ink => ink.alpha) });
       } catch (error) {
         errors.push(`Line ${lineNumber}: ${error instanceof Error ? error.message : "invalid pixel grid"}`);
       }
@@ -1400,14 +1401,14 @@ type PixiGraphicsLike = {
 /** Draw horizontal runs without creating a command or offscreen canvas per pixel. */
 const pixelSpans = (
   grid: Extract<PixelArtCommand, { type: "pixels" }>,
-  visit: (x: number, y: number, width: number, color: number) => void,
+  visit: (x: number, y: number, width: number, color: number, alpha: number) => void,
 ) => {
   for (let y = 0; y < grid.height; y++) {
     for (let x = 0; x < grid.width;) {
       const index = grid.cells[y * grid.width + x];
       let end = x + 1;
       while (end < grid.width && grid.cells[y * grid.width + end] === index) end++;
-      if (index) visit(grid.x + x, grid.y + y, end - x, grid.palette[index - 1]);
+      if (index) visit(grid.x + x, grid.y + y, end - x, grid.palette[index - 1], grid.alphas?.[index - 1] ?? 1);
       x = end;
     }
   }
@@ -1661,8 +1662,8 @@ export const renderPixelArtToPixi = (
       return;
     }
     if (command.type === "pixels") {
-      pixelSpans(command, (x, y, width, color) => {
-        graphics.rect(x, y, width, 1).fill({ color, alpha: 1 });
+      pixelSpans(command, (x, y, width, color, alpha) => {
+        graphics.rect(x, y, width, 1).fill({ color, alpha });
       });
       return;
     }
@@ -1997,8 +1998,8 @@ const renderParsedPixelArtToCanvas = (
     layerBeforeLastShape.height = context.canvas.height;
     layerBeforeLastShape.getContext("2d")?.drawImage(context.canvas, 0, 0);
     if (command.type === "pixels") {
-      context.globalAlpha = 1;
-      pixelSpans(command, (x, y, width, color) => {
+      pixelSpans(command, (x, y, width, color, alpha) => {
+        context.globalAlpha = alpha;
         context.fillStyle = `#${color.toString(16).padStart(6, "0")}`;
         context.fillRect(offsetX + x * scale, offsetY + y * scale, width * scale, scale);
       });

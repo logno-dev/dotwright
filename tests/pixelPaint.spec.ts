@@ -43,6 +43,30 @@ test("opacity bakes each visible color once per stroke and skips empty space", a
   await expect(page.getByLabel("Paint opacity")).toHaveValue("50");
 });
 
+test("pixel alpha writes into empty space, survives frame paste and stays independent of shading", async ({page}) => {
+  await setup(page);
+  await page.getByLabel("Paint with alpha").check();
+  const alpha = page.getByLabel("Pixel alpha");
+  await alpha.fill("25");
+  await stroke(page, [3, 2]);
+  await alpha.fill("75");
+  await stroke(page, [4, 2]);
+  expect((await pixel(page, 3, 2))[3]).toBe(64);
+  expect((await pixel(page, 4, 2))[3]).toBe(191);
+  await page.getByLabel("Eyedropper").click();
+  await stroke(page, [3, 2]);
+  await expect(alpha).toHaveValue("25");
+  await page.getByRole("button", {name:"Select", exact:true}).click();
+  await stroke(page, [3, 2], [4, 2]);
+  await page.getByLabel("Copy selection").click();
+  await page.getByLabel("Add frame").click();
+  await page.getByLabel("Paste selection").click();
+  expect((await pixel(page, 3, 2))[3]).toBe(64);
+  expect((await pixel(page, 4, 2))[3]).toBe(191);
+  await page.getByLabel("Paint with alpha").uncheck();
+  await expect(page.getByLabel("Paint opacity")).toHaveValue("100");
+});
+
 test("copy between frames keeps transparent gaps, remaps colors and moves without lifting the destination", async ({page}) => {
   await setup(page);
   await stroke(page, [2, 2]);

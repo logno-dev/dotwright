@@ -18,6 +18,8 @@ test("malformed and oversized grids are rejected before rendering", () => {
     "pixels 0 0 1 1 #ff0000 1:0",
     "pixels 0.5 0 1 1 #ff0000 1:1",
     "pixels 0 0 1 1 invalid! 1:1",
+    "pixels 0 0 1 1 #00ff00@101 1:1",
+    "pixels 0 0 1 1 $primary@-10 1:1",
     "pixels 0 0 1 1 - 0:1 extra",
   ]) {
     assert.throws(() => decodePixelGrid(line), undefined, line);
@@ -62,19 +64,19 @@ test("moving artwork shifts grid origins without changing the bitmap", () => {
     "pixels 3 1 1 1 #ffffff 1:1");
 });
 
-test("Canvas and Pixi both render compiled pixel spans in source order", () => {
-  const source = "canvas 2 1\nrect 0 0 2 1 #000000\npixels 0 0 2 1 #ffffff 0:1,1:1";
+test("Canvas and Pixi both render compiled pixel spans with independent alpha", () => {
+  const source = "canvas 2 1\nrect 0 0 2 1 #000000\npixels 0 0 2 1 #ffffff@25,$glow 1:1,2:1";
   const rects = [];
   const context = {
     canvas: { width: 2, height: 1, ownerDocument: {
       createElement() { return { getContext() { return { drawImage() {} }; } }; },
     } }, clearRect() {}, save() {}, restore() {},
-    fillRect(...args) { rects.push(args); },
+    fillRect(...args) { rects.push([...args, this.globalAlpha]); },
   };
   const canvasResult = renderPixelArtToCanvas(context, source);
   assert.deepEqual(canvasResult.errors, []);
-  assert.deepEqual(rects, [[0, 0, 2, 1], [1, 0, 1, 1]]);
-  const graphics = { rect(...args) { rects.push(args); return this; }, fill() { return this; } };
+  assert.deepEqual(rects, [[0, 0, 2, 1, 1], [0, 0, 1, 1, .25], [1, 0, 1, 1, 1]]);
+  const graphics = { rect(...args) { rects.push(args); return this; }, fill(style) { rects.at(-1).push(style.alpha ?? 1); return this; } };
   renderPixelArtToPixi(graphics, source);
-  assert.deepEqual(rects.slice(2), [[0, 0, 2, 1], [1, 0, 1, 1]]);
+  assert.deepEqual(rects.slice(3), rects.slice(0, 3));
 });
