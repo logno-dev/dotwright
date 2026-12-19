@@ -26,7 +26,8 @@ export type FrameEditorProps = {
 };
 
 export default function FrameEditor(props: FrameEditorProps) {
-  const paintSettings = props.paintSettings ?? createPaintSettings();
+  // Share the clipboard signals but keep timeline commands local to this editor.
+  const paintSettings = { ...(props.paintSettings ?? createPaintSettings()) };
   const selected = () => props.frames[props.index];
   const [playing, setPlaying] = createSignal(false);
   const [step, setStep] = createSignal(0);
@@ -76,7 +77,13 @@ export default function FrameEditor(props: FrameEditorProps) {
     replace(frames, dest);
   };
   return <>
-    <section class="dw-timeline" aria-label="Animation frames">
+    <section class="dw-timeline" aria-label="Animation frames" onKeyDown={event => {
+      if (event.target.closest("button") && (event.ctrlKey || event.metaKey) && !event.altKey &&
+          event.key.toLowerCase() === "v" && paintSettings.clipboard[0]() && paintSettings.paste) {
+        event.preventDefault();
+        paintSettings.paste();
+      }
+    }}>
       <div class="dw-frame-preview"><Thumbnail frame={preview()} /></div>
       <button type="button" disabled={props.frames.length < 2} aria-label={playing() ? "Pause animation" : "Play animation"}
         onClick={() => { setStep(0); setPlaying(!playing()); }}>

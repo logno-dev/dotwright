@@ -117,6 +117,20 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
   let previewStage!: HTMLDivElement;
   let codeEditorHost!: HTMLDivElement;
   let codeEditor: EditorView | undefined;
+  // A timeline paste can arrive while the new frame's CodeMirror modules
+  // are loading. Preserve those transactions rather than baking them in.
+  const earlyPaint: string[] = [];
+  function paint(next: string) {
+    if (codeEditor) codeEditor.dispatch({
+      changes: { from: 0, to: codeEditor.state.doc.length, insert: next },
+      annotations: isolateHistory.of("full"),
+    });
+    else {
+      earlyPaint.push(source());
+      setSource(next);
+      props.onSourceChange?.(next);
+    }
+  }
   let vimCompartment: Compartment | undefined;
   let previewObserver: ResizeObserver | undefined;
   let editorDisposed = false;
@@ -1914,7 +1928,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
     }
 
     codeEditor = new CodeMirrorView({
-      doc: source(),
+      doc: earlyPaint[0] ?? source(),
       parent: codeEditorHost,
       extensions: [
         vimCompartment.of(vimEnabled() ? vim() : []),
@@ -1939,7 +1953,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
           spellcheck: "false",
         }),
         CodeMirrorView.updateListener.of((update) => {
-          if (update.docChanged) {
+          if (update.docChanged && !earlyPaint.length) {
             const nextSource = update.state.doc.toString();
             setSource(nextSource);
             props.onSourceChange?.(nextSource);
@@ -1999,6 +2013,10 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
         }, { dark: true }),
       ],
     });
+    if (earlyPaint.length) {
+      for (const next of [...earlyPaint.slice(1), source()]) paint(next);
+      earlyPaint.length = 0;
+    }
     forceEditorLint = () => {
       if (codeEditor) forceLinting(codeEditor);
     };
@@ -2180,13 +2198,7 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
         <Show when={paintMode()}>
           <PixelPaintEditor settings={paintSettings} source={source()} width={dimensions().width} height={dimensions().height}
             variables={previewVariables()}
-            onChange={(next) => {
-              if (codeEditor) codeEditor.dispatch({
-                changes: { from: 0, to: codeEditor.state.doc.length, insert: next },
-                annotations: isolateHistory.of("full"),
-              });
-              else { setSource(next); props.onSourceChange?.(next); }
-            }}
+            onChange={paint}
             onUndo={() => { if (codeEditor) undo(codeEditor); }}
             onRedo={() => { if (codeEditor) redo(codeEditor); }}
           />

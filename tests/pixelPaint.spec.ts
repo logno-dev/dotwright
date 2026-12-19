@@ -43,6 +43,44 @@ test("opacity bakes each visible color once per stroke and skips empty space", a
   await expect(page.getByLabel("Paint opacity")).toHaveValue("50");
 });
 
+test("copy between frames keeps transparent gaps, remaps colors and moves without lifting the destination", async ({page}) => {
+  await setup(page);
+  await stroke(page, [2, 2]);
+  const color = page.getByLabel("Paint color or runtime variable");
+  await color.fill("#00ff00");
+  await stroke(page, [4, 2]);
+  await page.getByLabel("Add frame").click();
+  await color.fill("#ff0000");
+  await stroke(page, [2, 2], [4, 2]);
+  const frame = (name: string) => page.getByRole("button", { name, exact: true });
+  await frame("Frame 1").click();
+  await frame("Select").click();
+  await stroke(page, [2, 2], [4, 2]);
+  await page.keyboard.press("Control+c");
+  await frame("Frame 2").click();
+  await page.keyboard.press("Meta+v");
+  expect(await pixel(page, 2, 2)).toEqual([126, 156, 216, 255]);
+  expect(await pixel(page, 3, 2)).toEqual([255, 0, 0, 255]);
+  expect(await pixel(page, 4, 2)).toEqual([0, 255, 0, 255]);
+  await stroke(page, [2, 2], [6, 6]);
+  expect(await pixel(page, 2, 2)).toEqual([255, 0, 0, 255]);
+  expect(await pixel(page, 6, 6)).toEqual([126, 156, 216, 255]);
+  expect(await pixel(page, 7, 6)).toEqual([0, 0, 0, 0]);
+  await page.keyboard.press("Control+z");
+  expect(await pixel(page, 6, 6)).toEqual([0, 0, 0, 0]);
+  await page.keyboard.press("Control+z");
+  expect(await pixel(page, 4, 2)).toEqual([255, 0, 0, 255]);
+  await frame("Frame 1").click();
+  expect(await pixel(page, 3, 2)).toEqual([0, 0, 0, 0]);
+  await frame("Select").click();
+  await stroke(page, [4, 2]);
+  await frame("Copy selection").click();
+  await frame("Frame 2").click();
+  await stroke(page, [9, 9]);
+  await frame("Paste selection").click();
+  expect(await pixel(page, 9, 9)).toEqual([0, 255, 0, 255]);
+});
+
 test("a legacy file gains independent, timed frames and survives reopening", async ({page}) => {
   await setup(page);
   await stroke(page, [2, 2]);

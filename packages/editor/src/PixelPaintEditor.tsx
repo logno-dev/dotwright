@@ -1,5 +1,5 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
-import { Brush, Eraser, PaintBucket, Pipette, Minus, Square, Circle, Scan, Move, Hand, Undo2, Redo2 } from "lucide-solid";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { Brush, Eraser, PaintBucket, Pipette, Minus, Square, Circle, Scan, Move, Hand, Undo2, Redo2, Copy, ClipboardPaste } from "lucide-solid";
 import {
   decodePixelGrid, encodePixelGrid, parsePixelArt, pixelArtSourceWithCanvas,
   renderPixelArtToCanvas, type PixelGrid, type PixelArtVariables,
@@ -24,6 +24,8 @@ export function createPaintSettings(options: {
     filled: createSignal(false),
     zoom: createSignal(8),
     gridVisible: createSignal(true),
+    clipboard: createSignal<PixelGrid | null>(null),
+    paste: undefined as (() => void) | undefined,
   };
 }
 export type PaintSettings = ReturnType<typeof createPaintSettings>;
@@ -51,12 +53,16 @@ export default function PixelPaintEditor(props: {
     opacity: [opacity, setOpacity],
     round: [round, setRound], filled: [filled, setFilled], zoom: [zoom, setZoom],
     gridVisible: [gridVisible, setGridVisible],
+    clipboard: [clipboard, setClipboard],
   } = props.settings;
   const [draft, setDraft] = createSignal<PixelGrid | null>(null);
   const [selection, setSelection] = createSignal<Box | null>(null);
   const [message, setMessage] = createSignal("");
   let canvas!: HTMLCanvasElement;
   let viewport!: HTMLDivElement;
+  // While a paste is selected, drag only the copied pixels, not the art
+  // visible through their gaps. Keep the original layer for repeated moves.
+  let pasted: { under: PixelGrid; stamp: PixelGrid; source: string } | undefined;
   let gesture: {
     id: number; start: Point; last: Point; baseline: PixelGrid; source: string;
     line: number; tool: Tool; selection: Box | null; scroll: Point; client: Point;
@@ -95,6 +101,51 @@ export default function PixelPaintEditor(props: {
     }
     return index + 1;
   };
+  function copySelection() {
+    cancel();
+    const grid = layer().grid, box = selection();
+    if (!grid || !box) return;
+    const cells = Array.from({ length: box.width * box.height }, (_, i) =>
+      grid.cells[(box.y + Math.floor(i / box.width)) * grid.width + box.x + i % box.width]);
+    if (!cells.some(Boolean)) return setMessage("Select painted pixels to copy.");
+    setClipboard({ ...box, x: grid.x + box.x, y: grid.y + box.y, cells, palette: [...grid.palette] });
+    setMessage(`Copied ${box.width} × ${box.height} pixels.`);
+  }
+  function overlay(grid: PixelGrid, stamp: PixelGrid, at: Point) {
+    const indices = new Map<number, number>();
+    stamp.cells.forEach((pixel, i) => {
+      if (!pixel) return;
+      if (!indices.has(pixel)) indices.set(pixel, paintIndex(grid, stamp.palette[pixel - 1]));
+      grid.cells[(at.y + Math.floor(i / stamp.width)) * grid.width + at.x + i % stamp.width] = indices.get(pixel)!;
+    });
+  }
+  function pasteSelection() {
+    cancel();
+    const under = layer().grid, stamp = clipboard();
+    if (!under || !stamp) return;
+    const { width, height } = stamp;
+    if (width > under.width || height > under.height) return setMessage("Selection is larger than this layer.");
+    const box = {
+      x: Math.max(0, Math.min(under.width - width, selection()?.x ?? stamp.x - under.x)),
+      y: Math.max(0, Math.min(under.height - height, selection()?.y ?? stamp.y - under.y)),
+      width, height,
+    };
+    try {
+      const grid = clone(under);
+      overlay(grid, stamp, box);
+      const source = sourceWithGrid(grid);
+      pasted = { under, stamp, source };
+      setSelection(box);
+      setTool("move");
+      setMessage("");
+      if (source !== props.source) props.onChange(source);
+      canvas.focus({ preventScroll: true });
+    } catch (error) { setMessage(String(error)); }
+  }
+  props.settings.paste = pasteSelection;
+  onCleanup(() => {
+    if (props.settings.paste === pasteSelection) props.settings.paste = undefined;
+  });
   // Freeze the rendered colors once, including scripted artwork and variables.
   // Overlapping brush stamps then have the same strength as a single dab.
   const startBlend = () => {
@@ -173,6 +224,12 @@ export default function PixelPaintEditor(props: {
       const dx = Math.max(-selected.x, Math.min(grid.width - selected.width - selected.x, point.x - gesture.start.x));
       const dy = Math.max(-selected.y, Math.min(grid.height - selected.height - selected.y, point.y - gesture.start.y));
       setSelection({ ...selected, x: selected.x + dx, y: selected.y + dy });
+      if (pasted) {
+        const next = clone(pasted.under);
+        overlay(next, pasted.stamp, selection()!);
+        setDraft(next);
+        return;
+      }
       for (let y = 0; y < selected.height; y++) for (let x = 0; x < selected.width; x++)
         grid.cells[(selected.y + y) * grid.width + selected.x + x] = 0;
       for (let y = 0; y < selected.height; y++) for (let x = 0; x < selected.width; x++) {
@@ -214,6 +271,7 @@ export default function PixelPaintEditor(props: {
     event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });
     const point = pointAt(event, baseline);
+    if (event.button !== 1 && tool() !== "move" && tool() !== "pan" && tool() !== "picker") pasted = undefined;
     if (tool() === "picker") {
       const index = baseline.cells[point.y * baseline.width + point.x];
       if (index) setColor(baseline.palette[index - 1]);
@@ -258,6 +316,7 @@ export default function PixelPaintEditor(props: {
       if (result && props.source === active.source &&
           (!active.blend || result.cells.some((cell, i) => cell !== active.baseline.cells[i]))) {
         const next = sourceWithGrid(result, active.source, active.line);
+        if (pasted && active.tool === "move") pasted.source = next;
         gesture = null;
         if (next !== props.source) props.onChange(next);
       }
@@ -266,7 +325,10 @@ export default function PixelPaintEditor(props: {
     cancel();
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
-  createEffect(() => { props.source; cancel(); });
+  createEffect(() => {
+    if (props.source !== pasted?.source) pasted = undefined;
+    cancel();
+  });
   createEffect(() => { props.width; props.height; cancel(); setSelection(null); });
   createEffect(() => {
     const grid = current();
@@ -284,11 +346,17 @@ export default function PixelPaintEditor(props: {
     return command && "color" in command && typeof command.color === "number"
       ? `#${command.color.toString(16).padStart(6, "0")}` : "transparent";
   };
+  function deselect() { cancel(); pasted = undefined; setSelection(null); }
   return <section class="pixel-paint-editor" onKeyDown={(event) => {
     if ((event.target as HTMLElement).matches("input,select")) return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+    const shortcut = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase();
+    if (shortcut === "c" && selection()) {
+      event.preventDefault(); copySelection();
+    } else if (shortcut === "v" && clipboard()) {
+      event.preventDefault(); pasteSelection();
+    } else if (shortcut === "z") {
       event.preventDefault(); cancel(); event.shiftKey ? props.onRedo() : props.onUndo();
-    } else if (event.key === "Escape") { cancel(); setSelection(null); }
+    } else if (event.key === "Escape") deselect();
     else if (event.key === "Delete" || event.key === "Backspace") {
       const grid = layer().grid;
       if (grid && selection()) {
@@ -306,6 +374,8 @@ export default function PixelPaintEditor(props: {
         onClick={() => { cancel(); setTool(item.id); }}><item.icon size={16} /></button>}</For>
       <button type="button" title="Undo" aria-label="Undo paint stroke" onClick={() => { cancel(); props.onUndo(); }}><Undo2 size={16} /></button>
       <button type="button" title="Redo" aria-label="Redo paint stroke" onClick={() => { cancel(); props.onRedo(); }}><Redo2 size={16} /></button>
+      <button type="button" title="Copy selection (Ctrl/Cmd+C)" aria-label="Copy selection" disabled={!selection()} onClick={copySelection}><Copy size={16} /></button>
+      <button type="button" title="Paste selection (Ctrl/Cmd+V)" aria-label="Paste selection" disabled={!clipboard()} onClick={pasteSelection}><ClipboardPaste size={16} /></button>
       <label>Color <input type="color" value={/^#[\da-f]{6}$/i.test(color()) ? color() : "#7e9cd8"} onInput={(event) => setColor(event.currentTarget.value)} /></label>
       <input aria-label="Paint color or runtime variable" value={color()} onInput={(event) => setColor(event.currentTarget.value)} />
       <label title="Blend once per stroke into opaque colors. Transparent gaps stay clear.">
@@ -320,7 +390,7 @@ export default function PixelPaintEditor(props: {
         <For each={[1, 2, 4, 8, 12, 16, 24, 32]}>{(value) => <option value={value}>{value * 100}%</option>}</For>
       </select></label>
       <label><input type="checkbox" checked={gridVisible()} onChange={(event) => setGridVisible(event.currentTarget.checked)} />Grid</label>
-      <button type="button" onClick={() => setSelection(null)}>Deselect</button>
+      <button type="button" onClick={deselect}>Deselect</button>
     </div>
     <div class="pixel-paint-palette" aria-label="Layer palette">
       <For each={layer().grid?.palette || []}>{(token) => <button type="button" title={token} aria-label={`Paint with ${token}`}
@@ -332,7 +402,7 @@ export default function PixelPaintEditor(props: {
           onClick={() => setColor(`$${name}`)} />}
       </For>
     </div>
-    <p class="pixel-paint-help">Paint edits the last pixel layer; scripted shapes stay intact. Erasing reveals layers beneath. Select a region to constrain painting, then use Move to reposition it. Escape cancels; Delete clears a selection.</p>
+    <p class="pixel-paint-help">Select pixels, copy (Ctrl/Cmd+C), then paste (Ctrl/Cmd+V) on any frame. Drag to reposition. Escape deselects; Delete clears. Paint edits only the last pixel layer.</p>
     <Show when={layer().error || message()}><p role="status">{layer().error || message()}</p></Show>
     <div class="pixel-paint-viewport" ref={viewport}>
       <div class="pixel-paint-surface" style={{

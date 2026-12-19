@@ -51,6 +51,11 @@ settings by default. For a custom frame picker (such as an autotile editor),
 call `const paintSettings = createPaintSettings()` once in the parent and pass
 `paintSettings={paintSettings}` to each `PixelScriptEditor` or `FrameEditor`.
 Pixel layers, selections and in-progress strokes remain local to each canvas.
+Select a rectangle and use **Copy selection** (Cmd/Ctrl+C), switch frames,
+then **Paste selection** (Cmd/Ctrl+V). The clipboard lives in the paint settings.
+Paste uses the original coordinates or the destination selection's top left.
+Transparent gaps preserve existing pixels, and palette variables stay editable.
+Drag the pasted region to reposition it, then press Escape to deselect.
 
 ## Artwork attributes
 
