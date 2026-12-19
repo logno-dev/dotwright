@@ -52,6 +52,28 @@ call `const paintSettings = createPaintSettings()` once in the parent and pass
 `paintSettings={paintSettings}` to each `PixelScriptEditor` or `FrameEditor`.
 Pixel layers, selections and in-progress strokes remain local to each canvas.
 
+## Artwork attributes
+
+Wrap a `PixelScriptEditor` or `FrameEditor` in `ArtworkWorkspace`. Define the
+fields once and bind them to the host's artwork record. The host saves the
+attributes alongside the source, so they can follow an asset or a single frame.
+
+```tsx
+const fields: ArtworkAttribute[] = [
+  { type: "text", label: "Name", value: () => asset.name, onChange: name => setAsset("name", name) },
+  { type: "checkbox", label: "Solid", value: () => asset.solid, onChange: solid => setAsset("solid", solid) },
+  { type: "range", label: "Height", min: 1, max: 16, when: () => asset.solid,
+    value: () => asset.height, onChange: height => setAsset("height", height) },
+];
+return <ArtworkWorkspace title={asset.name} attributes={fields} actions={<button onClick={save}>Save</button>}>
+  <PixelScriptEditor {...editorProps} />
+</ArtworkWorkspace>;
+```
+
+`number`, `color` and `select` are also supported. Select options are an accessor
+returning `{ value, label }[]`. Use `inspector` for extra JSX or grouped
+`<ArtworkFields fields={fields} />`. `open` and `onOpenChange` control visibility.
+
 For custom rendering, pass a pure display transform:
 
 ```ts

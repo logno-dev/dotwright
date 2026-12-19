@@ -1,0 +1,70 @@
+.dw-workspace {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  container-type: inline-size;
+  background: #191c26;
+  color: #e8dec4;
+}
+.dw-workspace-bar, .dw-inspect {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font: 13px/1.4 system-ui, sans-serif;
+}
+.dw-workspace-bar { flex-wrap: wrap; border-bottom: 1px solid #43475b; }
+.dw-workspace-bar strong {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dw-inspect {
+  background: #282d3d;
+  border: 1px solid #474d63;
+  border-radius: 4px;
+  color: inherit;
+  cursor: pointer;
+}
+.dw-inspect[aria-expanded=true] { color: #ffdf96; border-color: #d6af69; }
+.dw-workspace-body { flex: 1; min-height: 0; display: flex; }
+.dw-workspace-canvas { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
+.dw-inspector {
+  flex: 0 0 clamp(300px, 28%, 400px);
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-left: 1px solid #43475b;
+  font: 13px/1.4 system-ui, sans-serif;
+}
+.dw-inspector[hidden] { display: none; }
+.dw-fields { display: grid; gap: 10px; font: 13px/1.4 system-ui, sans-serif; }
+.dw-inspector > .dw-fields { padding: 12px; border-bottom: 1px solid #43475b; }
+.dw-fields label { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.dw-fields label > span:first-child { flex: 0 0 36%; overflow-wrap: anywhere; }
+.dw-fields label.dw-check > span { flex: 1; }
+.dw-check input { order: -1; }
+.dw-fields :is(select, input:not([type=checkbox])) {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 32px;
+  flex: 1;
+  background: #10121b;
+  color: inherit;
+  border: 1px solid #474d63;
+  border-radius: 4px;
+  padding: 3px 6px;
+  font: inherit;
+}
+.dw-fields small, .dw-fields :disabled { color: #a6a69c; }
+.dw-fields input { accent-color: #7e9cd8; }
+@container (max-width: 850px) {
+  .dw-workspace-body { flex-direction: column; }
+  .dw-inspector { order: -1; flex-basis: 45%; border: 0; border-bottom: 1px solid #43475b; }
+  .dw-workspace-bar { padding: 4px; gap: 4px; }
+  .dw-workspace-bar strong { flex-basis: 100%; }
+}
