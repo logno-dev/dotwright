@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, Index, onCleanup, Show } from "solid-js";
 import { ArrowLeft, ArrowRight, Copy, Pause, Play, Plus, Trash2 } from "lucide-solid";
 import { encodePixelGrid, pixelArtSourceWithCanvas, renderPixelArtToCanvas, type PixelArtVariables } from "dotwright-pixelscript";
-import PixelScriptEditor from "./PixelScriptEditor";
+import PixelScriptEditor, { type PixelScriptEditorProps } from "./PixelScriptEditor";
 import { createPaintSettings, type PaintSettings } from "./PixelPaintEditor";
 
 export type ArtworkFrame = {
@@ -23,12 +23,18 @@ export type FrameEditorProps = {
   /** Named, fixed slots for hosts with their own animation conventions. */
   fixed?: boolean;
   sequence?: number[];
+  variableSuggestions?: PixelScriptEditorProps["variableSuggestions"];
 };
 
 export default function FrameEditor(props: FrameEditorProps) {
   // Share the clipboard signals but keep timeline commands local to this editor.
   const paintSettings = { ...(props.paintSettings ?? createPaintSettings()) };
   const selected = () => props.frames[props.index];
+  const [onion, setOnion] = paintSettings.onion;
+  const [opacity, setOpacity] = paintSettings.onionOpacity;
+  paintSettings.neighbors = () => [props.index - 1, props.index + 1]
+    .filter(i => props.frames[i] && (!props.sequence?.includes(props.index) || props.sequence.includes(i)))
+    .map(i => props.frames[i]);
   const [playing, setPlaying] = createSignal(false);
   const [step, setStep] = createSignal(0);
   const sequence = () => props.sequence ?? props.frames.map((_, i) => i);
@@ -89,6 +95,14 @@ export default function FrameEditor(props: FrameEditorProps) {
         onClick={() => { setStep(0); setPlaying(!playing()); }}>
         {playing() ? <Pause size={17} /> : <Play size={17} />}
       </button>
+      <Show when={props.frames.length > 1}>
+        <button type="button" aria-pressed={onion()} title="Overlay adjacent frames without changing the artwork"
+          onClick={() => setOnion(!onion())}>Onion skin</button>
+        <Show when={onion()}>
+          <input type="range" aria-label="Onion skin opacity" min="5" max="80" step="5"
+            value={opacity()} onInput={e => setOpacity(e.currentTarget.valueAsNumber)} />
+        </Show>
+      </Show>
       <div class="dw-frame-strip">
         <Index each={props.frames}>{(frame, i) =>
           <button type="button" aria-pressed={props.index === i} onClick={() => props.onSelect(i)}>
@@ -112,7 +126,7 @@ export default function FrameEditor(props: FrameEditorProps) {
     </section>
     <For each={[selected().id]}>{id =>
       <PixelScriptEditor paintSettings={paintSettings} source={selected().source} width={props.width} height={props.height}
-        variables={selected().variables} onSourceChange={source => update(id, { source })} />
+        variableSuggestions={props.variableSuggestions} variables={selected().variables} onSourceChange={source => update(id, { source })} />
     }</For>
   </>;
 }

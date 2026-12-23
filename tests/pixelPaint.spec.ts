@@ -26,6 +26,24 @@ async function pixel(page: Page, x: number, y: number) {
     Array.from(canvas.getContext("2d")!.getImageData(point[0], point[1], 1, 1).data), [x, y]);
 }
 
+test("paint shortcuts respect inputs and onion skins never enter the active pixels", async ({ page }) => {
+  await setup(page);
+  await stroke(page, [4, 2]);
+  await page.keyboard.press("e");
+  await expect(page.getByLabel("Eraser", { exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("Paint color or runtime variable").press("b");
+  await expect(page.getByLabel("Eraser", { exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("Add frame").click();
+  await page.getByRole("button", { name: "Onion skin", exact: true }).click();
+  await expect(page.locator(".dw-onion")).toBeVisible();
+  expect(await pixel(page, 4, 2)).toEqual([0, 0, 0, 0]);
+  await page.getByLabel("Pixel painting canvas", { exact: true }).focus();
+  await page.keyboard.press("b");
+  await expect(page.getByLabel("Brush", { exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("]");
+  await expect(page.getByLabel("Brush size")).toHaveValue("2");
+});
+
 test("opacity bakes each visible color once per stroke and skips empty space", async ({ page }) => {
   await setup(page);
   await stroke(page, [1, 0]);

@@ -2177,23 +2177,17 @@ export default function PixelScriptEditor(props: PixelScriptEditorProps) {
   return (
     <div class="pixel-art-editor-page">
       <div class="pixel-art-editor" aria-label="PixelScript editor">
-        <header class="pixel-art-editor-header pixel-script-workbench-header">
-          <div>
-            <span class="pixel-art-editor-eyebrow">PixelScript workbench</span>
-            <h3>{dimensions().width} × {dimensions().height} canvas</h3>
-          </div>
-          <button class="gm-btn" type="button" onClick={() => setShowReference(true)}>
-            <CircleHelp size={15} />
-            PixelScript reference
-          </button>
-        </header>
-
         <div class="pixel-paint-mode-switch" role="group" aria-label="Artwork editing workspace">
           <button type="button" aria-pressed={!paintMode()} classList={{ active: !paintMode() }} onClick={() => setPaintMode(false)}>Script & shapes</button>
           <button type="button" aria-pressed={paintMode()} classList={{ active: paintMode() }} onClick={() => {
             if (moveMode()) finishMoveMode();
             setPaintMode(true);
+            paintSettings.onPaintMode?.();
           }}>Pixel paint</button>
+          <span>{dimensions().width} × {dimensions().height} px</span>
+          <button type="button" aria-label="PixelScript reference" title="PixelScript reference" onClick={() => setShowReference(true)}>
+            <CircleHelp size={15} />
+          </button>
         </div>
         <Show when={paintMode()}>
           <PixelPaintEditor settings={paintSettings} source={source()} width={dimensions().width} height={dimensions().height}

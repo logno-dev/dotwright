@@ -1,11 +1,15 @@
 {
   "name": "dotwright-editor",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Reusable SolidJS PixelScript editor and direct-manipulation pixel-art workbench",
   "type": "module",
   "license": "MIT",
   "files": [
     "dist",
+    "src",
+    "tsconfig.json",
+    "tsconfig.build.json",
+    "vite.config.ts",
     "README.md"
   ],
   "main": "./dist/index.js",

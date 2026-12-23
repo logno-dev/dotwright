@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { Portal } from "solid-js/web";
 import { Brush, Eraser, PaintBucket, Pipette, Minus, Square, Circle, Scan, Move, Hand, Undo2, Redo2, Copy, ClipboardPaste } from "lucide-solid";
 import {
   decodePixelGrid, encodePixelGrid, parsePixelArt, pixelArtSourceWithCanvas, pixelInk,
@@ -15,6 +16,8 @@ export function createPaintSettings(options: {
   previewSource?: (source: string) => string;
   /** Store opacity in each painted pixel instead of shading the visible RGB. */
   alphaMode?: () => boolean;
+  /** Called on an explicit switch into paint mode, not on frame changes. */
+  onPaintMode?: () => void;
 } = {}) {
   return {
     ...options,
@@ -26,6 +29,11 @@ export function createPaintSettings(options: {
     round: createSignal(false),
     filled: createSignal(false),
     zoom: createSignal(8),
+    fit: createSignal(false),
+    dock: createSignal<HTMLElement>(),
+    onion: createSignal(false),
+    onionOpacity: createSignal(30),
+    neighbors: undefined as (() => { source: string; variables?: PixelArtVariables }[]) | undefined,
     gridVisible: createSignal(true),
     clipboard: createSignal<PixelGrid | null>(null),
     paste: undefined as (() => void) | undefined,
@@ -34,11 +42,11 @@ export function createPaintSettings(options: {
 export type PaintSettings = ReturnType<typeof createPaintSettings>;
 
 const tools = [
-  { id: "brush", label: "Brush", icon: Brush }, { id: "eraser", label: "Eraser", icon: Eraser },
-  { id: "fill", label: "Fill", icon: PaintBucket }, { id: "picker", label: "Eyedropper", icon: Pipette },
-  { id: "line", label: "Line", icon: Minus }, { id: "rect", label: "Rectangle", icon: Square },
-  { id: "ellipse", label: "Ellipse", icon: Circle }, { id: "select", label: "Select", icon: Scan },
-  { id: "move", label: "Move selection", icon: Move }, { id: "pan", label: "Pan", icon: Hand },
+  { id: "brush", key: "B", label: "Brush", icon: Brush }, { id: "eraser", key: "E", label: "Eraser", icon: Eraser },
+  { id: "fill", key: "G", label: "Fill", icon: PaintBucket }, { id: "picker", key: "I", label: "Eyedropper", icon: Pipette },
+  { id: "line", key: "L", label: "Line", icon: Minus }, { id: "rect", key: "R", label: "Rectangle", icon: Square },
+  { id: "ellipse", key: "U", label: "Ellipse", icon: Circle }, { id: "select", key: "M", label: "Select", icon: Scan },
+  { id: "move", key: "V", label: "Move selection", icon: Move }, { id: "pan", key: "H", label: "Pan", icon: Hand },
 ] as const;
 const clone = (grid: PixelGrid): PixelGrid => ({ ...grid, palette: [...grid.palette], cells: [...grid.cells] });
 const boxBetween = (a: Point, b: Point): Box => ({
@@ -64,6 +72,36 @@ export default function PixelPaintEditor(props: {
   const [message, setMessage] = createSignal("");
   let canvas!: HTMLCanvasElement;
   let viewport!: HTMLDivElement;
+  const [fit, setFit] = props.settings.fit;
+  const [dock] = props.settings.dock;
+  const scales = [1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64];
+  function fitCanvas() {
+    if (!fit() || !viewport.clientWidth) return;
+    const limit = Math.min((viewport.clientWidth - 36) / props.width, (viewport.clientHeight - 36) / props.height);
+    setZoom(scales.filter(n => n <= limit).pop() ?? 1);
+  }
+  onMount(() => {
+    const observer = new ResizeObserver(fitCanvas);
+    observer.observe(viewport);
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
+          event.shiftKey || gesture || !viewport.getClientRects().length ||
+          !(event.target instanceof HTMLElement) ||
+          event.target.closest("input, textarea, select, [contenteditable], [role=dialog], dialog") ||
+          document.querySelector("dialog[open], [aria-modal=true]:not([hidden])")) return;
+      const scope = viewport.closest(".dw-workspace") ?? viewport.closest(".pixel-art-editor-page");
+      if (!scope?.contains(event.target) && (event.target !== document.body ||
+          document.querySelectorAll(".pixel-paint-editor").length !== 1)) return;
+      const item = tools.find(t => t.key === event.key.toUpperCase());
+      if (item) setTool(item.id);
+      else if (event.key === "[" || event.key === "]") setSize(n => Math.max(1, Math.min(32, n + (event.key === "]" ? 1 : -1))));
+      else return;
+      event.preventDefault();
+      canvas.focus({ preventScroll: true });
+    };
+    window.addEventListener("keydown", shortcut);
+    onCleanup(() => { observer.disconnect(); window.removeEventListener("keydown", shortcut); });
+  });
   // While a paste is selected, drag only the copied pixels, not the art
   // visible through their gaps. Keep the original layer for repeated moves.
   let pasted: { under: PixelGrid; stamp: PixelGrid; source: string } | undefined;
@@ -358,6 +396,54 @@ export default function PixelPaintEditor(props: {
       ? `#${command.color.toString(16).padStart(6, "0")}` : "transparent";
   };
   function deselect() { cancel(); pasted = undefined; setSelection(null); }
+  function cleanPalette() {
+    const grid = layer().grid;
+    if (!grid) return;
+    const used = new Set(grid.cells);
+    const palette = [...new Set(grid.palette.filter((_, i) => used.has(i + 1)))];
+    const remap = [0, ...grid.palette.map(token => palette.indexOf(token) + 1)];
+    const removed = grid.palette.length - palette.length;
+    if (removed) {
+      deselect();
+      props.onChange(sourceWithGrid({ ...grid, palette, cells: grid.cells.map(i => remap[i]) }));
+    }
+    setMessage(`${removed} slots freed · ${palette.length}/256 colors`);
+  }
+  function Preview() {
+    let preview!: HTMLCanvasElement;
+    createEffect(() => {
+      const raw = draft() ? sourceWithGrid(draft()!) : props.source;
+      preview.width = props.width;
+      preview.height = props.height;
+      renderPixelArtToCanvas(preview.getContext("2d")!, pixelArtSourceWithCanvas(
+        props.settings.previewSource?.(raw) ?? raw, props.width, props.height), props.variables, { allowPartial: true });
+    });
+    return <canvas class="dw-live-preview" ref={preview} aria-label="Artwork preview" />;
+  }
+  function Ghost(p: { source: string; variables?: PixelArtVariables }) {
+    let ghost!: HTMLCanvasElement;
+    createEffect(() => {
+      ghost.width = props.width;
+      ghost.height = props.height;
+      renderPixelArtToCanvas(ghost.getContext("2d")!, pixelArtSourceWithCanvas(
+        props.settings.previewSource?.(p.source) ?? p.source, props.width, props.height), p.variables, { allowPartial: true });
+    });
+    return <canvas class="dw-onion" ref={ghost} aria-hidden="true" style={{ opacity: props.settings.onionOpacity[0]() / 100 }} />;
+  }
+  const swatches = createMemo(() => [...new Set([...(layer().grid?.palette ?? []),
+    ...Object.entries(props.variables ?? {}).filter(([, v]) => typeof v === "string" && /^#[\da-f]{6}$/i.test(v)).map(([k]) => `$${k}`)])]);
+  function Palette() {
+    return <div class="dw-inks">
+      <div class="dw-ink-heading">Swatches · {layer().grid?.palette.length ?? 0}/256
+        <button type="button" onClick={cleanPalette} title="Remove unused and duplicate colors">Clean palette</button>
+      </div>
+      <div class="pixel-paint-palette" aria-label="Layer palette">
+        <For each={swatches()}>{token => <button type="button" title={token} aria-label={`Paint with ${token}`}
+          classList={{ active: brushToken() === token }} style={{ "background-color": swatchColor(token), opacity: pixelInk(token).alpha }}
+          onClick={() => sample(token)} />}</For>
+      </div>
+    </div>;
+  }
   return <section class="pixel-paint-editor" onKeyDown={(event) => {
     if ((event.target as HTMLElement).matches("input,select")) return;
     const shortcut = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase();
@@ -380,13 +466,17 @@ export default function PixelPaintEditor(props: {
     }
   }}>
     <div class="pixel-paint-controls" role="toolbar" aria-label="Pixel painting tools">
+      <div class="dw-tools">
       <For each={tools}>{(item) => <button type="button" classList={{ active: tool() === item.id }}
-        title={item.label} aria-label={item.label} aria-pressed={tool() === item.id}
-        onClick={() => { cancel(); setTool(item.id); }}><item.icon size={16} /></button>}</For>
+        title={`${item.label} (${item.key})`} aria-label={item.label} aria-keyshortcuts={item.key} aria-pressed={tool() === item.id}
+        onClick={() => { cancel(); setTool(item.id); }}><item.icon size={17} /><kbd>{item.key}</kbd></button>}</For>
+      <hr />
       <button type="button" title="Undo" aria-label="Undo paint stroke" onClick={() => { cancel(); props.onUndo(); }}><Undo2 size={16} /></button>
       <button type="button" title="Redo" aria-label="Redo paint stroke" onClick={() => { cancel(); props.onRedo(); }}><Redo2 size={16} /></button>
       <button type="button" title="Copy selection (Ctrl/Cmd+C)" aria-label="Copy selection" disabled={!selection()} onClick={copySelection}><Copy size={16} /></button>
       <button type="button" title="Paste selection (Ctrl/Cmd+V)" aria-label="Paste selection" disabled={!clipboard()} onClick={pasteSelection}><ClipboardPaste size={16} /></button>
+      </div>
+      <div class="dw-options">
       <label>Color <input type="color" value={/^#[\da-f]{6}$/i.test(color()) ? color() : "#7e9cd8"} onInput={(event) => setColor(event.currentTarget.value)} /></label>
       <input aria-label="Paint color or runtime variable" value={color()} onInput={(event) => setColor(event.currentTarget.value)} />
       <Show when={alphaMode()} fallback={<label title="Blend once per stroke into opaque colors. Transparent gaps stay clear.">
@@ -402,23 +492,19 @@ export default function PixelPaintEditor(props: {
         onInput={(event) => setSize(Math.max(1, Math.min(32, Number(event.currentTarget.value) || 1)))} /></label>
       <label><input type="checkbox" checked={round()} onChange={(event) => setRound(event.currentTarget.checked)} />Round</label>
       <label><input type="checkbox" checked={filled()} onChange={(event) => setFilled(event.currentTarget.checked)} />Filled shapes</label>
-      <label>Zoom <select value={zoom()} onChange={(event) => setZoom(Number(event.currentTarget.value))}>
-        <For each={[1, 2, 4, 8, 12, 16, 24, 32]}>{(value) => <option value={value}>{value * 100}%</option>}</For>
+      <label>Zoom <select value={zoom()} onChange={(event) => { setFit(false); setZoom(Number(event.currentTarget.value)); }}>
+        <For each={scales}>{(value) => <option value={value}>{value * 100}%</option>}</For>
       </select></label>
+      <button type="button" aria-pressed={fit()} onClick={() => { setFit(true); fitCanvas(); }}>Fit</button>
       <label><input type="checkbox" checked={gridVisible()} onChange={(event) => setGridVisible(event.currentTarget.checked)} />Grid</label>
       <button type="button" onClick={deselect}>Deselect</button>
+      </div>
     </div>
-    <div class="pixel-paint-palette" aria-label="Layer palette">
-      <For each={layer().grid?.palette || []}>{(token) => <button type="button" title={token} aria-label={`Paint with ${token}`}
-        classList={{ active: brushToken() === token }} style={{ "background-color": swatchColor(token), opacity: pixelInk(token).alpha }}
-        onClick={() => sample(token)} />}</For>
-      <For each={Object.entries(props.variables || {}).filter(([, value]) => typeof value === "string" && /^#[\da-f]{6}$/i.test(value))}>
-        {([name, value]) => <button type="button" title={`$${name}`} aria-label={`Paint with $${name}`}
-          classList={{ active: color() === `$${name}` }} style={{ "background-color": String(value) }}
-          onClick={() => setColor(`$${name}`)} />}
-      </For>
-    </div>
-    <p class="pixel-paint-help">Select pixels, copy (Ctrl/Cmd+C), then paste (Ctrl/Cmd+V) on any frame. Drag to reposition. Escape deselects; Delete clears. Paint edits only the last pixel layer.</p>
+    <Show when={dock()} fallback={<Palette />}>{mount =>
+      <Portal mount={mount()}><Preview /><Palette />
+        <p class="pixel-paint-help">[ ] resize the brush. M selects, Ctrl/Cmd+C copies, Ctrl/Cmd+V pastes. Escape deselects. Paint edits the last pixel layer.</p>
+      </Portal>
+    }</Show>
     <Show when={layer().error || message()}><p role="status">{layer().error || message()}</p></Show>
     <div class="pixel-paint-viewport" ref={viewport}>
       <div class="pixel-paint-surface" style={{
@@ -430,6 +516,9 @@ export default function PixelPaintEditor(props: {
           onPointerDown={down} onPointerMove={(event) => {
             try { update(event); } catch (error) { setMessage(String(error)); cancel(); }
           }} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={cancel} />
+        <Show when={props.settings.onion[0]()}>
+          <For each={props.settings.neighbors?.()}>{frame => <Ghost source={frame.source} variables={frame.variables} />}</For>
+        </Show>
         <Show when={gridVisible() && zoom() >= 4}><div class="pixel-paint-grid" /></Show>
         <Show when={selection()}>{box =>
           <div class="pixel-paint-selection" aria-hidden="true" style={{

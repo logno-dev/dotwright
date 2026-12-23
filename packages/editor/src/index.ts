@@ -4,5 +4,5 @@ export { createPaintSettings, type PaintSettings } from "./PixelPaintEditor";
 export { default as FrameEditor } from "./FrameEditor";
 export type { ArtworkFrame, FrameEditorProps } from "./FrameEditor";
 import "./PixelScriptEditor.css";
-export { ArtworkWorkspace, ArtworkFields, type ArtworkAttribute, type ArtworkWorkspaceProps } from "./ArtworkWorkspace";
+export { ArtworkWorkspace, ArtworkFields, FrameTemplate, type ArtworkAttribute, type ArtworkWorkspaceProps } from "./ArtworkWorkspace";
 import "./ArtworkWorkspace.css";

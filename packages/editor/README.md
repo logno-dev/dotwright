@@ -41,6 +41,10 @@ The layer keeps its original dimensions and offset if the host canvas is resized
 
 ## Frame editor
 
+Pixel paint shortcuts: **B** brush, **E** eraser, **G** fill, **I** eyedropper, **L** line, **R** rectangle, **U** ellipse, **M** select, **V** move, **H** pan, and **[** / **]** for brush size. Fit resizes the canvas view with the workspace. Clean palette removes duplicate and unused inks in one undoable edit.
+
+Toggle **Onion skin** to overlay adjacent frames at adjustable opacity while painting. Overlays are separate canvases and never enter sampling, saved artwork or thumbnails.
+
 `FrameEditor` accepts a non-empty `frames: ArtworkFrame[]`, `index`, `width`,
 `height`, `onChange(frames)` and `onSelect(index)`. Each frame has a unique
 `id`, `name`, PixelScript `source`, `duration` in milliseconds and optional
@@ -63,6 +67,10 @@ Transparent gaps preserve existing pixels, and palette variables stay editable.
 Drag the pasted region to reposition it, then press Escape to deselect.
 
 ## Artwork attributes
+
+Pass the same `paintSettings` to `ArtworkWorkspace` and its editor to dock the live preview and scrolling palette in the Paint tab. Set `paintSettings.fit[1](true)` for automatic initial zoom. Supply `tabs` as `{ label, when?: () => boolean, content: () => JSX.Element }[]` for host-specific panels. `tab` and `onTabChange` allow controlled selection.
+
+For spatial templates, `FrameTemplate` accepts `title`, `columns`, `cells` (an array of `[id, label]` pairs with `null` for gaps), `selected`, `select(id)` and `thumbnail(id)`. Use the same ID in several grids to share a center tile. The host owns frame sources, generation and persistence.
 
 Wrap a `PixelScriptEditor` or `FrameEditor` in `ArtworkWorkspace`. Define the
 fields once and bind them to the host's artwork record. The host saves the
